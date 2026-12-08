@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
-  Languages,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
@@ -20,6 +19,7 @@ import {
   type PreviewLanguage,
 } from "@/lib/templates";
 import type { RejectionReason, TransferProposal } from "@/lib/types";
+import { ApprovalPreview } from "./ApprovalPreview";
 
 const REJECTION_OPTIONS: Array<{ value: RejectionReason; label: string }> = [
   { value: "surge_expected", label: "Surge expected" },
@@ -43,7 +43,6 @@ export function ProposalCard({
 
   const [showRejected, setShowRejected] = useState(defaultShowRejected);
   const [showPreview, setShowPreview] = useState(true);
-  const [whatIfMult, setWhatIfMult] = useState(2);
   const [lang, setLang] = useState<PreviewLanguage>("en");
   const [rejecting, setRejecting] = useState(false);
   const [selectedReason, setSelectedReason] =
@@ -54,18 +53,7 @@ export function ProposalCard({
   const donorDemand = proposal.donorId
     ? computeFacilityDemand(state, proposal.donorId, proposal.medicineId)
     : null;
-
   const receipt = proposal.safetyReceipt;
-  const whatIfDailyDemand = (donorDemand?.corrected ?? 0) * whatIfMult;
-  const whatIfCoverDays =
-    receipt && whatIfDailyDemand > 0
-      ? Math.round((receipt.donorStockAfter / whatIfDailyDemand) * 10) / 10
-      : 999;
-  const whatIfWouldRecall =
-    receipt !== null &&
-    whatIfCoverDays <
-      Math.max(receipt.replacementArrivalNormalDays + 5, 7);
-
   const template = formatProposalTemplate(proposal, lang);
 
   const declinedSurgeKey = `${proposal.receiverId}:B:${proposal.medicineId}`;
@@ -88,10 +76,10 @@ export function ProposalCard({
         const data = (await res.json()) as { explanation: string };
         setExplainText(data.explanation);
       } else {
-        setExplainText(template.body + " " + template.guaranteeLine);
+        setExplainText(`${template.body} ${template.guaranteeLine}`);
       }
     } catch {
-      setExplainText(template.body + " " + template.guaranteeLine);
+      setExplainText(`${template.body} ${template.guaranteeLine}`);
     } finally {
       setExplainLoading(false);
     }
@@ -102,13 +90,7 @@ export function ProposalCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
-              style={{
-                backgroundColor: "var(--coral-soft)",
-                color: "var(--coral-urgency)",
-              }}
-            >
+            <span className="pill-coral inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold">
               <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
               <span>
                 {proposal.receiverName} runs out day{" "}
@@ -181,22 +163,18 @@ export function ProposalCard({
       )}
 
       {proposal.blockedReason && (
-        <div
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 text-xs"
-          style={{
-            backgroundColor: "var(--amber-soft)",
-            color: "var(--amber-watch)",
-          }}
-        >
+        <div className="banner-amber mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 text-xs">
           <div className="flex items-start gap-2">
             <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0"
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--amber-watch)]"
               aria-hidden="true"
             />
-            <span className="font-medium">{proposal.blockedReason}</span>
+            <span className="font-medium text-[var(--text-primary)]">
+              {proposal.blockedReason}
+            </span>
           </div>
           <Link
-            href={`/facilities/${proposal.receiverId}?medicine=${encodeURIComponent(proposal.medicineId)}`}
+            href={`/facilities/${proposal.donorId ?? proposal.receiverId}?medicine=${encodeURIComponent(proposal.medicineId)}`}
             className="inline-flex min-h-11 items-center rounded-full bg-[var(--surface-solid)] px-3.5 font-semibold text-[var(--text-primary)]"
           >
             Enter shelf count
@@ -205,13 +183,7 @@ export function ProposalCard({
       )}
 
       {!proposal.donorId && hasDeclinedSurge && (
-        <div
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4"
-          style={{
-            borderColor: "var(--lavender-accent)",
-            backgroundColor: "var(--lavender-soft)",
-          }}
-        >
+        <div className="banner-lavender mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4">
           <div className="max-w-xl text-xs">
             <p className="font-semibold text-[var(--text-primary)]">
               Hadapsar CHC (B) declined the plain request (&ldquo;Surge
@@ -262,168 +234,13 @@ export function ProposalCard({
           </button>
 
           {showPreview && (
-            <div className="mt-2 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-                  <Languages className="h-4 w-4" aria-hidden="true" />
-                  <span>Preview language:</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {(["en", "mr", "hi"] as PreviewLanguage[]).map((code) => (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => setLang(code)}
-                      aria-pressed={lang === code}
-                      className={`min-h-11 rounded-full border px-3.5 text-xs font-medium transition ${
-                        lang === code
-                          ? "border-transparent bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
-                          : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {code === "en"
-                        ? "English"
-                        : code === "mr"
-                          ? "मराठी"
-                          : "हिन्दी"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-[var(--surface-muted)] p-3.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-semibold text-[var(--text-primary)]">
-                    {template.headline}
-                  </p>
-                  {template.needsReviewBadge && (
-                    <span
-                      className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: "var(--amber-soft)",
-                        color: "var(--amber-watch)",
-                      }}
-                    >
-                      {template.needsReviewBadge}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1.5 text-[var(--text-secondary)]">
-                  {template.body}
-                </p>
-                <p className="mt-1.5 font-medium text-[var(--teal-ok)]">
-                  {template.guaranteeLine}
-                </p>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  What will change when you click Approve (nothing saved yet)
-                </h3>
-                <dl className="mt-2 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="rounded-xl border border-[var(--border-subtle)] p-3 text-xs">
-                    <dt className="text-[var(--text-secondary)]">
-                      Donor stock ({receipt.donorId})
-                    </dt>
-                    <dd className="mt-1 font-semibold tabular-nums">
-                      {receipt.donorStockBefore} → {receipt.donorStockAfter}{" "}
-                      {proposal.unit}
-                    </dd>
-                    <dd className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Reserve floor: {receipt.donorReserve} {proposal.unit}
-                    </dd>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--border-subtle)] p-3 text-xs">
-                    <dt className="text-[var(--text-secondary)]">
-                      Receiver cover ({proposal.receiverId})
-                    </dt>
-                    <dd className="mt-1 font-semibold tabular-nums">
-                      Day {proposal.receiverStockoutDay} →{" "}
-                      {proposal.receiverCoverAfterDays}d
-                    </dd>
-                    <dd className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Arrives day {proposal.arrivalDay}
-                    </dd>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--border-subtle)] p-3 text-xs">
-                    <dt className="text-[var(--text-secondary)]">
-                      Warehouse reservation ({receipt.replacementSource})
-                    </dt>
-                    <dd className="mt-1 font-semibold tabular-nums">
-                      +{proposal.qty} {proposal.unit} reserved
-                    </dd>
-                    <dd className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Transit: {receipt.replacementArrivalNormalDays}d backup ·{" "}
-                      {receipt.replacementArrivalLateDays}d late lead
-                    </dd>
-                  </div>
-
-                  <div className="rounded-xl border border-[var(--border-subtle)] p-3 text-xs">
-                    <dt className="text-[var(--text-secondary)]">
-                      Safety receipt (2× demand)
-                    </dt>
-                    <dd className="mt-1 font-semibold tabular-nums text-[var(--teal-ok)]">
-                      {receipt.donorDaysOfCoverAt2x} days cover
-                    </dd>
-                    <dd className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      +{proposal.qty} sharing credits
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div className="rounded-2xl bg-[var(--surface-muted)] p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor={`whatif-${proposal.id}`}
-                    className="text-xs font-semibold"
-                  >
-                    What if {receipt.donorName} demand rises?{" "}
-                    <span className="tabular-nums text-[var(--lavender-accent)]">
-                      {whatIfMult}×
-                    </span>{" "}
-                    <span className="font-normal text-[var(--text-secondary)]">
-                      (preview only — does not alter saved state)
-                    </span>
-                  </label>
-                  <input
-                    id={`whatif-${proposal.id}`}
-                    type="range"
-                    min={1}
-                    max={6}
-                    step={0.5}
-                    value={whatIfMult}
-                    onChange={(e) => setWhatIfMult(Number(e.target.value))}
-                    className="h-2 w-40 cursor-pointer accent-[var(--lavender-accent)]"
-                  />
-                </div>
-                <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                  At {whatIfMult}× demand ({whatIfDailyDemand.toFixed(1)}{" "}
-                  {proposal.unit}/day), {receipt.donorId} has{" "}
-                  <strong className="text-[var(--text-primary)] tabular-nums">
-                    {whatIfCoverDays} days
-                  </strong>{" "}
-                  of cover after lending.{" "}
-                  {whatIfWouldRecall ? (
-                    <span className="font-semibold text-[var(--amber-watch)]">
-                      Recall triggers automatically: {proposal.qty}{" "}
-                      {proposal.unit} dispatches from{" "}
-                      {receipt.replacementSourceName} (arrives in{" "}
-                      {receipt.replacementArrivalNormalDays} days).
-                    </span>
-                  ) : (
-                    <span className="font-semibold text-[var(--teal-ok)]">
-                      Above recall threshold — no recall needed.
-                    </span>
-                  )}
-                </p>
-                <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-                  {receipt.recallTriggerCondition}
-                </p>
-              </div>
-            </div>
+            <ApprovalPreview
+              proposal={proposal}
+              receipt={receipt}
+              donorCorrectedDemand={donorDemand?.corrected ?? 0}
+              lang={lang}
+              onChangeLang={setLang}
+            />
           )}
         </div>
       )}
@@ -480,7 +297,7 @@ export function ProposalCard({
               </select>
               <button
                 type="submit"
-                className="min-h-11 rounded-full bg-[var(--coral-soft)] px-3.5 text-xs font-semibold text-[var(--coral-urgency)]"
+                className="pill-coral min-h-11 rounded-full px-3.5 text-xs font-semibold"
               >
                 Confirm reject
               </button>

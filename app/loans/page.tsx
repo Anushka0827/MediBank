@@ -1,38 +1,30 @@
 "use client";
 
 import React from "react";
-import {
-  Award,
-  CheckCircle2,
-  ShieldAlert,
-  XCircle,
-} from "lucide-react";
+import { Award, CheckCircle2, ShieldAlert, XCircle } from "lucide-react";
 import { useMediBank } from "@/lib/state-context";
 import type { Loan } from "@/lib/types";
 
 const STEP_LABELS = ["Proposed", "Approved", "Recall", "Repaid"] as const;
 
+const REJECTION_LABELS: Record<NonNullable<Loan["rejectionReason"]>, string> = {
+  surge_expected: "Surge expected",
+  count_wrong: "Count wrong",
+  already_committed: "Already committed",
+};
+
 function LoanStepper({ loan }: { loan: Loan }) {
   if (loan.status === "rejected") {
-    const reasonText =
-      loan.rejectionReason === "surge_expected"
-        ? "Surge expected"
-        : loan.rejectionReason === "count_wrong"
-          ? "Count wrong"
-          : "Already committed";
+    const reasonText = loan.rejectionReason
+      ? REJECTION_LABELS[loan.rejectionReason]
+      : "Declined";
     return (
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-full bg-[var(--surface-muted)] px-2.5 py-1 text-[var(--text-secondary)]">
           Proposed
         </span>
         <span aria-hidden="true">→</span>
-        <span
-          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold"
-          style={{
-            backgroundColor: "var(--coral-soft)",
-            color: "var(--coral-urgency)",
-          }}
-        >
+        <span className="pill-coral inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold">
           <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
           Rejected ({reasonText})
         </span>
@@ -59,15 +51,11 @@ function LoanStepper({ loan }: { loan: Loan }) {
         const isCompleted = idx < activeIdx;
         const isRecall = label === "Recall" && loan.status === "recall_triggered";
 
-        let bg = "var(--surface-muted)";
-        let color = "var(--text-secondary)";
-        if (isRecall) {
-          bg = "var(--amber-soft)";
-          color = "var(--amber-watch)";
-        } else if (isCurrent || isCompleted) {
-          bg = "var(--teal-soft)";
-          color = "var(--teal-ok)";
-        }
+        const badgeClass = isRecall
+          ? "pill-amber"
+          : isCurrent || isCompleted
+            ? "pill-teal"
+            : "bg-[var(--surface-muted)] text-[var(--text-secondary)]";
 
         return (
           <React.Fragment key={label}>
@@ -76,10 +64,7 @@ function LoanStepper({ loan }: { loan: Loan }) {
                 →
               </span>
             )}
-            <li
-              className="rounded-full px-2.5 py-1 font-semibold"
-              style={{ backgroundColor: bg, color }}
-            >
+            <li className={`rounded-full px-2.5 py-1 font-semibold ${badgeClass}`}>
               {label}
               {label === "Recall" && loan.status !== "recall_triggered" && (
                 <span className="font-normal opacity-75"> (if any)</span>
@@ -115,8 +100,7 @@ export default function LoansPage() {
         </p>
       </div>
 
-      {/* Credits summary */}
-      <section aria-label="Sharing credits" className="grid gap-3 sm:grid-cols-4">
+      <section aria-label="Sharing credits" className="grid gap-3 sm:grid-cols-3">
         {state.facilities
           .filter((f) => !f.isWarehouse)
           .map((facility) => {
@@ -124,10 +108,7 @@ export default function LoansPage() {
               state.credits.find((c) => c.facilityId === facility.id)
                 ?.points ?? 0;
             return (
-              <div
-                key={facility.id}
-                className="glass-card rounded-2xl p-4"
-              >
+              <div key={facility.id} className="glass-card rounded-2xl p-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[var(--text-secondary)]">
                     {facility.name} ({facility.id})
@@ -148,15 +129,10 @@ export default function LoansPage() {
           })}
       </section>
 
-      {/* Recall events banner */}
       {recalls.length > 0 && (
         <section
           aria-label="Active recall events"
-          className="glass-card rounded-3xl p-5"
-          style={{
-            borderColor: "var(--amber-watch)",
-            backgroundColor: "var(--amber-soft)",
-          }}
+          className="glass-card banner-amber rounded-3xl border p-5"
         >
           <div className="flex items-start gap-3">
             <ShieldAlert
@@ -193,7 +169,6 @@ export default function LoansPage() {
         </section>
       )}
 
-      {/* Loan ledger */}
       <section aria-label="Loan ledger" className="space-y-3">
         <h2 className="font-serif text-lg font-semibold">
           Loan ledger ({state.loans.length})
@@ -230,13 +205,7 @@ export default function LoansPage() {
                     </div>
 
                     {loan.status === "approved" && (
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
-                        style={{
-                          backgroundColor: "var(--teal-soft)",
-                          color: "var(--teal-ok)",
-                        }}
-                      >
+                      <span className="pill-teal inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold">
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Guaranteed
                       </span>

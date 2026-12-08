@@ -18,13 +18,13 @@
   --nav-glass: light-dark(rgba(255, 255, 255, 0.82), rgba(15, 23, 42, 0.85));
   --btn-primary-bg: light-dark(#0f172a, #e2e8f0);
   --btn-primary-text: light-dark(#ffffff, #0f172a);
-  --lavender-accent: light-dark(#7c6ee6, #a599ff);
-  --lavender-soft: light-dark(rgba(124, 110, 230, 0.12), rgba(165, 153, 255, 0.16));
-  --coral-urgency: light-dark(#c2410c, #fb923c);
+  --lavender-accent: light-dark(#6d5ce0, #a599ff);
+  --lavender-soft: light-dark(rgba(124, 110, 230, 0.13), rgba(165, 153, 255, 0.16));
+  --coral-urgency: light-dark(#b9380b, #fb923c);
   --coral-soft: light-dark(rgba(194, 65, 12, 0.12), rgba(251, 146, 60, 0.16));
-  --amber-watch: light-dark(#b45309, #fbbf24);
+  --amber-watch: light-dark(#9a4406, #fbbf24);
   --amber-soft: light-dark(rgba(180, 83, 9, 0.12), rgba(251, 191, 36, 0.16));
-  --teal-ok: light-dark(#0f766e, #2dd4bf);
+  --teal-ok: light-dark(#0d6962, #2dd4bf);
   --teal-soft: light-dark(rgba(15, 118, 110, 0.12), rgba(45, 212, 191, 0.16));
 }
 
@@ -60,6 +60,36 @@ body {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-color: var(--border-subtle);
+}
+
+.pill-coral {
+  background-color: var(--coral-soft);
+  color: var(--coral-urgency);
+}
+
+.pill-amber {
+  background-color: var(--amber-soft);
+  color: var(--amber-watch);
+}
+
+.pill-teal {
+  background-color: var(--teal-soft);
+  color: var(--teal-ok);
+}
+
+.pill-lavender {
+  background-color: var(--lavender-soft);
+  color: var(--lavender-accent);
+}
+
+.banner-amber {
+  border-color: var(--amber-watch);
+  background-color: var(--amber-soft);
+}
+
+.banner-lavender {
+  border-color: var(--lavender-accent);
+  background-color: var(--lavender-soft);
 }
 
 dialog:modal {

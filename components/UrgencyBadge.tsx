@@ -5,6 +5,20 @@ import { AlertCircle, CheckCircle2, Clock, Warehouse } from "lucide-react";
 
 export type UrgencyTier = "act_now" | "watch" | "ok" | "warehouse";
 
+const TIER_CONFIG: Record<
+  UrgencyTier,
+  { label: string; className: string; Icon: typeof AlertCircle }
+> = {
+  act_now: { label: "Act now", className: "pill-coral", Icon: AlertCircle },
+  watch: { label: "Watch", className: "pill-amber", Icon: Clock },
+  warehouse: {
+    label: "Backup source",
+    className: "pill-lavender",
+    Icon: Warehouse,
+  },
+  ok: { label: "In stock", className: "pill-teal", Icon: CheckCircle2 },
+};
+
 export function getUrgencyTier(
   daysOfCover: number,
   leadDays: number,
@@ -17,61 +31,13 @@ export function getUrgencyTier(
 }
 
 export function UrgencyBadge({ tier }: { tier: UrgencyTier }) {
-  if (tier === "act_now") {
-    return (
-      <span
-        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
-        style={{
-          backgroundColor: "var(--coral-soft)",
-          color: "var(--coral-urgency)",
-        }}
-      >
-        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Act now</span>
-      </span>
-    );
-  }
-
-  if (tier === "watch") {
-    return (
-      <span
-        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
-        style={{
-          backgroundColor: "var(--amber-soft)",
-          color: "var(--amber-watch)",
-        }}
-      >
-        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Watch</span>
-      </span>
-    );
-  }
-
-  if (tier === "warehouse") {
-    return (
-      <span
-        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
-        style={{
-          backgroundColor: "var(--lavender-soft)",
-          color: "var(--lavender-accent)",
-        }}
-      >
-        <Warehouse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Backup source</span>
-      </span>
-    );
-  }
-
+  const { label, className, Icon } = TIER_CONFIG[tier];
   return (
     <span
-      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
-      style={{
-        backgroundColor: "var(--teal-soft)",
-        color: "var(--teal-ok)",
-      }}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${className}`}
     >
-      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>In stock</span>
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{label}</span>
     </span>
   );
 }

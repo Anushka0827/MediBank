@@ -11,12 +11,11 @@ import {
   Network,
   PackageCheck,
   Play,
-  RotateCcw,
   SlidersHorizontal,
-  StepForward,
   X,
 } from "lucide-react";
 import { DEMO_STEPS, useMediBank } from "@/lib/state-context";
+import { SimulationControls } from "./SimulationControls";
 import { ThemeToggle } from "./ThemeToggle";
 
 const PRIMARY_NAV = [
@@ -27,30 +26,19 @@ const PRIMARY_NAV = [
   { href: "/audit", label: "Audit", icon: ClipboardList },
 ];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const {
-    state,
-    proposals,
-    demoStep,
-    announcement,
-    setMultiplierBAction,
-    toggleCorrectionAction,
-    advanceDayAction,
-    resetDemoAction,
-    nextDemoStepAction,
-  } = useMediBank();
+const MOBILE_NAV = [
+  { href: "/", label: "Network", icon: Network },
+  { href: "/proposals", label: "Proposals", icon: ArrowRightLeft },
+  { href: "/loans", label: "Loans", icon: Activity },
+];
 
-  const controlsDialogRef = useRef<HTMLDialogElement>(null);
-  const moreDialogRef = useRef<HTMLDialogElement>(null);
-  const [showDemoBanner, setShowDemoBanner] = useState(true);
-
-  // Safari fallback for <dialog closedby="any"> light-dismiss
+function useDialogLightDismiss(
+  refs: Array<React.RefObject<HTMLDialogElement | null>>
+) {
   useEffect(() => {
-    const dialogs = [controlsDialogRef.current, moreDialogRef.current].filter(
-      (d): d is HTMLDialogElement => d !== null
-    );
+    const dialogs = refs
+      .map((r) => r.current)
+      .filter((d): d is HTMLDialogElement => d !== null);
     if (dialogs.length === 0 || "closedBy" in HTMLDialogElement.prototype) {
       return;
     }
@@ -81,7 +69,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     });
 
     return () => cleanups.forEach((fn) => fn());
-  }, []);
+  }, [refs]);
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { state, proposals, demoStep, announcement, nextDemoStepAction } =
+    useMediBank();
+
+  const controlsDialogRef = useRef<HTMLDialogElement>(null);
+  const moreDialogRef = useRef<HTMLDialogElement>(null);
+  const [showDemoBanner, setShowDemoBanner] = useState(true);
+
+  useDialogLightDismiss([controlsDialogRef, moreDialogRef]);
 
   const activeProposalCount = proposals.filter(
     (p) => p.donorId !== null && !p.blockedReason
@@ -89,7 +90,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const activeRecallCount = state.loans.filter(
     (l) => l.status === "recall_triggered"
   ).length;
-
   const currentStepInfo = DEMO_STEPS[demoStep] ?? DEMO_STEPS[0];
 
   const handleNextStep = () => {
@@ -99,79 +99,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       router.push(targetPath);
     }
   };
-
-  const renderControlsContent = (compact?: boolean) => (
-    <div
-      className={
-        compact
-          ? "flex flex-col gap-4"
-          : "mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5"
-      }
-    >
-      <div className="flex flex-wrap items-center gap-3">
-        <label
-          htmlFor={compact ? "spike-slider-mobile" : "spike-slider-desktop"}
-          className="text-xs font-semibold text-[var(--text-primary)]"
-        >
-          Demand spike at B:{" "}
-          <span className="tabular-nums font-bold">
-            {state.demandMultiplierB}×
-          </span>
-        </label>
-        <input
-          id={compact ? "spike-slider-mobile" : "spike-slider-desktop"}
-          type="range"
-          min={1}
-          max={8}
-          step={0.5}
-          value={state.demandMultiplierB}
-          onChange={(e) => setMultiplierBAction(Number(e.target.value))}
-          className="h-2 w-28 cursor-pointer accent-[var(--lavender-accent)] sm:w-36"
-        />
-        <button
-          type="button"
-          onClick={() => setMultiplierBAction(6)}
-          className="min-h-11 rounded-full border border-[var(--border-subtle)] bg-[var(--amber-soft)] px-3.5 text-xs font-semibold text-[var(--amber-watch)] transition hover:opacity-90"
-        >
-          Dengue surge (6×)
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => toggleCorrectionAction(!state.useCorrectedDemand)}
-          aria-pressed={state.useCorrectedDemand}
-          className="min-h-11 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition hover:opacity-90"
-        >
-          {state.useCorrectedDemand
-            ? "Demand: Corrected"
-            : "Demand: Naive"}
-        </button>
-
-        <button
-          type="button"
-          onClick={advanceDayAction}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-xs font-semibold text-[var(--btn-primary-text)] transition hover:opacity-90"
-        >
-          <StepForward className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Advance day</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            resetDemoAction();
-            controlsDialogRef.current?.close();
-          }}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition hover:opacity-90"
-        >
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Reset demo</span>
-        </button>
-      </div>
-    </div>
-  );
 
   return (
     <div className="flex min-h-screen flex-col pb-32 md:pb-20">
@@ -187,11 +114,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <header className="glass-nav sticky top-0 z-30 border-b">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
-          <div className="flex items-center gap-2.5">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/"
-              className="flex min-h-11 items-center gap-2 rounded-full pr-2 focus-visible:outline-2 focus-visible:outline-[var(--lavender-accent)]"
+              className="flex min-h-11 items-center gap-2 rounded-full pr-1 focus-visible:outline-2 focus-visible:outline-[var(--lavender-accent)]"
             >
               <span
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white shadow-sm"
@@ -203,18 +130,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 M
               </span>
-              <span className="font-serif text-lg font-semibold tracking-tight">
+              <span className="font-serif text-base font-semibold tracking-tight sm:text-lg">
                 MediBank
               </span>
             </Link>
 
-            <span
-              className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium"
-              style={{
-                backgroundColor: "var(--lavender-soft)",
-                color: "var(--lavender-accent)",
-              }}
-            >
+            <span className="pill-lavender inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium">
               Simulated data
             </span>
 
@@ -223,10 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
 
-          <nav
-            aria-label="Primary"
-            className="hidden items-center gap-1 md:flex"
-          >
+          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
             {PRIMARY_NAV.map((item) => {
               const Icon = item.icon;
               const active =
@@ -246,24 +164,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Icon className="h-4 w-4" aria-hidden="true" />
                   <span>{item.label}</span>
                   {item.href === "/proposals" && activeProposalCount > 0 && (
-                    <span
-                      className="ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
-                      style={{
-                        backgroundColor: "var(--coral-soft)",
-                        color: "var(--coral-urgency)",
-                      }}
-                    >
+                    <span className="pill-coral ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold">
                       {activeProposalCount}
                     </span>
                   )}
                   {item.href === "/loans" && activeRecallCount > 0 && (
-                    <span
-                      className="ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
-                      style={{
-                        backgroundColor: "var(--amber-soft)",
-                        color: "var(--amber-watch)",
-                      }}
-                    >
+                    <span className="pill-amber ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold">
                       {activeRecallCount}
                     </span>
                   )}
@@ -276,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleNextStep}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-white shadow-sm transition hover:opacity-95 sm:px-3.5"
               style={{
                 background: "linear-gradient(135deg, #7c6ee6 0%, #5b50d6 100%)",
               }}
@@ -295,10 +201,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         {demoStep > 0 && showDemoBanner && (
-          <div
-            className="border-t border-[var(--border-subtle)] px-3 py-2 text-xs sm:px-4"
-            style={{ backgroundColor: "var(--lavender-soft)" }}
-          >
+          <div className="pill-lavender border-t border-[var(--border-subtle)] px-3 py-2 text-xs sm:px-4">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
               <p className="text-[var(--text-primary)]">
                 <strong className="font-semibold">
@@ -312,7 +215,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setShowDemoBanner(false)}
                 aria-label="Hide demo step banner"
-                className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-solid)]"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-solid)]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -329,15 +232,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {children}
       </main>
 
-      {/* Desktop persistent control bar */}
       <aside
         aria-label="Simulation controls"
         className="glass-nav fixed inset-x-0 bottom-0 z-20 hidden border-t md:block"
       >
-        {renderControlsContent(false)}
+        <SimulationControls />
       </aside>
 
-      {/* Mobile bottom thumb bar + demo controls trigger */}
       <div className="glass-nav fixed inset-x-0 bottom-0 z-30 border-t md:hidden">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5">
           <span className="text-xs font-medium tabular-nums text-[var(--text-secondary)]">
@@ -357,41 +258,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-label="Mobile navigation"
           className="grid grid-cols-4 gap-1 px-2 py-1"
         >
-          <Link
-            href="/"
-            className={`flex min-h-11 flex-col items-center justify-center rounded-xl text-[11px] font-medium ${
-              pathname === "/" || pathname.startsWith("/facilities")
-                ? "text-[var(--lavender-accent)] font-semibold"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            <Network className="h-4 w-4" aria-hidden="true" />
-            <span>Network</span>
-          </Link>
-
-          <Link
-            href="/proposals"
-            className={`flex min-h-11 flex-col items-center justify-center rounded-xl text-[11px] font-medium ${
-              pathname.startsWith("/proposals")
-                ? "text-[var(--lavender-accent)] font-semibold"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Proposals</span>
-          </Link>
-
-          <Link
-            href="/loans"
-            className={`flex min-h-11 flex-col items-center justify-center rounded-xl text-[11px] font-medium ${
-              pathname.startsWith("/loans")
-                ? "text-[var(--lavender-accent)] font-semibold"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            <Activity className="h-4 w-4" aria-hidden="true" />
-            <span>Loans</span>
-          </Link>
+          {MOBILE_NAV.map((item) => {
+            const Icon = item.icon;
+            const active =
+              item.href === "/"
+                ? pathname === "/" || pathname.startsWith("/facilities")
+                : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex min-h-11 flex-col items-center justify-center rounded-xl text-[11px] font-medium ${
+                  active
+                    ? "font-semibold text-[var(--lavender-accent)]"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
 
           <button
             type="button"
@@ -399,7 +286,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className={`flex min-h-11 flex-col items-center justify-center rounded-xl text-[11px] font-medium ${
               pathname.startsWith("/procurement") ||
               pathname.startsWith("/audit")
-                ? "text-[var(--lavender-accent)] font-semibold"
+                ? "font-semibold text-[var(--lavender-accent)]"
                 : "text-[var(--text-secondary)]"
             }`}
           >
@@ -409,7 +296,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      {/* Mobile bottom sheet for demo controls */}
       <dialog
         ref={controlsDialogRef}
         aria-labelledby="mobile-controls-title"
@@ -432,10 +318,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-        {renderControlsContent(true)}
+        <SimulationControls
+          compact
+          onAfterReset={() => controlsDialogRef.current?.close()}
+        />
       </dialog>
 
-      {/* Mobile More sheet */}
       <dialog
         ref={moreDialogRef}
         aria-labelledby="mobile-more-title"
@@ -443,7 +331,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="m-0 mt-auto w-full max-w-none rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--surface-solid)] p-5 text-[var(--text-primary)] shadow-2xl"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h1 id="mobile-more-title" className="font-serif text-lg font-semibold">
+          <h1
+            id="mobile-more-title"
+            className="font-serif text-lg font-semibold"
+          >
             More tools
           </h1>
           <button

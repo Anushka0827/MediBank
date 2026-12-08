@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, CheckCircle2, PackagePlus } from "lucide-react";
+import { CheckCircle2, PackagePlus } from "lucide-react";
+import { ShelfCountAlert } from "@/components/ShelfCountAlert";
 import { useMediBank } from "@/lib/state-context";
 import type { FacilityId } from "@/lib/types";
 import { checkShelfCount } from "@/lib/verify";
@@ -16,14 +17,12 @@ export default function ProcurementPage() {
 
   const [facilityFilter, setFacilityFilter] = useState<string>("all");
   const [onlyNeeded, setOnlyNeeded] = useState(true);
-  const [shelfCounts, setShelfCounts] = useState<Record<string, string>>({});
 
   const facilityName = (id: FacilityId) =>
     state.facilities.find((f) => f.id === id)?.name ?? id;
   const medicineInfo = (id: string) =>
     state.medicines.find((m) => m.id === id);
 
-  // Collect all active shelf-count checks across clinics and medicines
   const flaggedChecks = state.facilities
     .filter((f) => !f.isWarehouse)
     .flatMap((f) =>
@@ -86,95 +85,37 @@ export default function ProcurementPage() {
         </div>
       </div>
 
-      {/* Shelf count verification checks */}
       {flaggedChecks.length > 0 && (
         <section
           aria-label="Shelf count checks"
           className="glass-card rounded-3xl p-5"
-          style={{
-            borderColor: "var(--amber-watch)",
-            backgroundColor: "var(--amber-soft)",
-          }}
         >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle
-              className="mt-0.5 h-5 w-5 shrink-0 text-[var(--amber-watch)]"
-              aria-hidden="true"
-            />
-            <div className="w-full space-y-3">
-              <div>
-                <h2 className="font-serif text-lg font-semibold">
-                  Verify shelf count ({flaggedChecks.length})
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Recorded stock &gt; 0 with 0 dispensed for 5+ days despite
-                  normal demand above 1/day.
-                </p>
-              </div>
-
-              {flaggedChecks.map((chk) => {
-                const key = `${chk.facilityId}:${chk.medicineId}`;
-                const med = medicineInfo(chk.medicineId);
-                return (
-                  <form
-                    key={key}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const val = Number(shelfCounts[key]);
-                      if (Number.isNaN(val) || val < 0) return;
-                      submitShelfCountAction(
-                        chk.facilityId,
-                        chk.medicineId,
-                        val
-                      );
-                    }}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--surface-solid)] p-3.5 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-[var(--text-primary)]">
-                        {facilityName(chk.facilityId)} ({chk.facilityId}) —{" "}
-                        {med?.name}
-                      </p>
-                      <p className="mt-0.5 text-[var(--text-secondary)]">
-                        {chk.reason}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <label htmlFor={`verify-${key}`} className="sr-only">
-                        Shelf count for {med?.name}
-                      </label>
-                      <input
-                        id={`verify-${key}`}
-                        type="number"
-                        min={0}
-                        step="any"
-                        required
-                        placeholder={`Count (${med?.unit ?? "units"})`}
-                        value={shelfCounts[key] ?? ""}
-                        onChange={(e) =>
-                          setShelfCounts((prev) => ({
-                            ...prev,
-                            [key]: e.target.value,
-                          }))
-                        }
-                        className="min-h-11 w-32 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-3.5 text-sm text-[var(--text-primary)]"
-                      />
-                      <button
-                        type="submit"
-                        className="min-h-11 rounded-full bg-[var(--btn-primary-bg)] px-4 text-xs font-semibold text-[var(--btn-primary-text)]"
-                      >
-                        Verify count
-                      </button>
-                    </div>
-                  </form>
-                );
-              })}
-            </div>
+          <h2 className="font-serif text-lg font-semibold">
+            Verify shelf count ({flaggedChecks.length})
+          </h2>
+          <p className="mb-3 mt-1 text-xs text-[var(--text-secondary)]">
+            Recorded stock &gt; 0 with 0 dispensed for 5+ days despite normal
+            demand above 1/day.
+          </p>
+          <div className="space-y-3">
+            {flaggedChecks.map((chk) => {
+              const med = medicineInfo(chk.medicineId);
+              return (
+                <ShelfCountAlert
+                  key={`${chk.facilityId}:${chk.medicineId}`}
+                  title={`${facilityName(chk.facilityId)} (${chk.facilityId}) — ${med?.name}`}
+                  reason={chk.reason ?? "Verify physical count."}
+                  unit={med?.unit ?? "units"}
+                  onSubmitCount={(qty) =>
+                    submitShelfCountAction(chk.facilityId, chk.medicineId, qty)
+                  }
+                />
+              );
+            })}
           </div>
         </section>
       )}
 
-      {/* Procurement cards with full arithmetic */}
       {filtered.length === 0 ? (
         <div className="glass-card rounded-3xl p-6 text-center">
           <CheckCircle2
@@ -210,23 +151,14 @@ export default function ProcurementPage() {
                     </div>
 
                     <span
-                      className="rounded-full px-3 py-1 text-xs font-bold tabular-nums"
-                      style={{
-                        backgroundColor:
-                          rec.orderQty > 0
-                            ? "var(--lavender-soft)"
-                            : "var(--teal-soft)",
-                        color:
-                          rec.orderQty > 0
-                            ? "var(--lavender-accent)"
-                            : "var(--teal-ok)",
-                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
+                        rec.orderQty > 0 ? "pill-lavender" : "pill-teal"
+                      }`}
                     >
                       Order: {rec.orderQty} {unit}
                     </span>
                   </div>
 
-                  {/* Exact arithmetic breakdown */}
                   <div className="mt-3 rounded-2xl bg-[var(--surface-muted)] p-3.5 text-xs">
                     <p className="font-semibold text-[var(--text-primary)]">
                       Arithmetic breakdown

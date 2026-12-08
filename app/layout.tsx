@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import Script from "next/script";
 import { AppShell } from "@/components/AppShell";
 import { MediBankProvider } from "@/lib/state-context";
 import "./globals.css";
@@ -30,13 +31,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         <meta name="color-scheme" content="light dark" />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem("color-scheme")??"light dark";}catch(e){}`,
-          }}
-        />
       </head>
       <body className="min-h-full flex flex-col font-sans">
+        <Script src="/theme-init.js" strategy="beforeInteractive" />
         <MediBankProvider>
           <AppShell>{children}</AppShell>
         </MediBankProvider>

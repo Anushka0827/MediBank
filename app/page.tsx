@@ -8,24 +8,20 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldCheck,
-  Snowflake,
 } from "lucide-react";
+import { MedicineSelector } from "@/components/MedicineSelector";
 import { NetworkMap, type FacilityNodeSummary } from "@/components/NetworkMap";
 import { getUrgencyTier, UrgencyBadge } from "@/components/UrgencyBadge";
 import { getFacilityCredits } from "@/lib/credits";
-import { computeDemand, getEffectiveDemand } from "@/lib/demand";
+import { computeFacilityDemand, getEffectiveDemand } from "@/lib/demand";
 import { computeDonorSafety } from "@/lib/safety";
 import { useMediBank } from "@/lib/state-context";
 import { simulateStockout } from "@/lib/stockout";
 import { checkShelfCount } from "@/lib/verify";
 
 export default function NetworkPage() {
-  const {
-    state,
-    selectedMedicineId,
-    setSelectedMedicineId,
-    proposals,
-  } = useMediBank();
+  const { state, selectedMedicineId, setSelectedMedicineId, proposals } =
+    useMediBank();
   const [expandedFacilityId, setExpandedFacilityId] = useState<string | null>(
     null
   );
@@ -35,14 +31,7 @@ export default function NetworkPage() {
     state.medicines[0];
 
   const facilitySummaries = state.facilities.map((facility) => {
-    const mult = facility.id === "B" ? state.demandMultiplierB : 1;
-    const demand = computeDemand(
-      state.dailyRecords,
-      facility.id,
-      medicine.id,
-      state.currentDay,
-      { demandMultiplier: mult }
-    );
+    const demand = computeFacilityDemand(state, facility.id, medicine.id);
     const effectiveDemand = getEffectiveDemand(
       demand,
       state.useCorrectedDemand
@@ -84,7 +73,6 @@ export default function NetworkPage() {
 
     return {
       facility,
-      demand,
       effectiveDemand,
       stockout,
       safety,
@@ -112,26 +100,22 @@ export default function NetworkPage() {
     from: "A" | "B" | "C" | "W";
     to: "A" | "B" | "C" | "W";
     kind: "loan" | "recall" | "proposed";
-  }> = [];
-
-  for (const t of state.incomingTransfers) {
-    if (t.medicineId === medicine.id) {
-      activeTransferPairs.push({
+  }> = [
+    ...state.incomingTransfers
+      .filter((t) => t.medicineId === medicine.id)
+      .map((t) => ({
         from: t.fromFacilityId,
         to: t.toFacilityId,
         kind: t.kind,
-      });
-    }
-  }
-  for (const p of proposals) {
-    if (p.medicineId === medicine.id && p.donorId) {
-      activeTransferPairs.push({
-        from: p.donorId,
+      })),
+    ...proposals
+      .filter((p) => p.medicineId === medicine.id && p.donorId)
+      .map((p) => ({
+        from: p.donorId!,
         to: p.receiverId,
-        kind: "proposed",
-      });
-    }
-  }
+        kind: "proposed" as const,
+      })),
+  ];
 
   const medicineProposals = proposals.filter(
     (p) => p.medicineId === medicine.id && p.donorId !== null
@@ -139,7 +123,6 @@ export default function NetworkPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Hero section */}
       <section className="glass-card rounded-3xl p-5 sm:p-7">
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="max-w-2xl">
@@ -161,7 +144,6 @@ export default function NetworkPage() {
           </Link>
         </div>
 
-        {/* 3-step path */}
         <ol className="mt-5 grid gap-2.5 sm:grid-cols-3">
           <li className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-solid)] p-3.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--lavender-accent)]">
@@ -195,37 +177,14 @@ export default function NetworkPage() {
         </ol>
       </section>
 
-      {/* Medicine selector */}
-      <section aria-label="Medicine filter" className="flex flex-wrap gap-2">
-        {state.medicines.map((m) => {
-          const active = m.id === medicine.id;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setSelectedMedicineId(m.id)}
-              aria-pressed={active}
-              className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition ${
-                active
-                  ? "border-transparent bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
-                  : "border-[var(--border-subtle)] bg-[var(--surface-solid)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {m.coldChain && (
-                <Snowflake className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{m.name}</span>
-            </button>
-          );
-        })}
-      </section>
+      <MedicineSelector
+        medicines={state.medicines}
+        selectedId={medicine.id}
+        onSelect={setSelectedMedicineId}
+      />
 
-      {/* Active proposal callout for selected medicine */}
       {medicineProposals.length > 0 && (
-        <div
-          className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
-          style={{ borderColor: "var(--lavender-accent)" }}
-        >
+        <div className="glass-card banner-lavender flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3">
           <div className="flex items-center gap-2.5 text-sm">
             <ShieldCheck
               className="h-5 w-5 shrink-0 text-[var(--lavender-accent)]"
@@ -242,7 +201,7 @@ export default function NetworkPage() {
             </span>
           </div>
           <Link
-            href={`/proposals?medicine=${medicine.id}`}
+            href={`/proposals?medicine=${encodeURIComponent(medicine.id)}`}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-xs font-semibold text-[var(--btn-primary-text)]"
           >
             <span>Open proposal</span>
@@ -251,7 +210,6 @@ export default function NetworkPage() {
         </div>
       )}
 
-      {/* Map + Facility cards */}
       <div className="grid gap-5 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <NetworkMap
@@ -284,7 +242,7 @@ export default function NetworkPage() {
                     </div>
                     <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                       Stock:{" "}
-                      <strong className="text-[var(--text-primary)] tabular-nums">
+                      <strong className="tabular-nums text-[var(--text-primary)]">
                         {item.stockout.usableStock} {medicine.unit}
                       </strong>
                       {item.incomingCount > 0 && (
@@ -317,33 +275,20 @@ export default function NetworkPage() {
                   </span>
 
                   {item.stockout.totalExpiringUnused > 0 && (
-                    <span
-                      className="rounded-full px-2 py-0.5 font-semibold"
-                      style={{
-                        backgroundColor: "var(--amber-soft)",
-                        color: "var(--amber-watch)",
-                      }}
-                    >
+                    <span className="pill-amber rounded-full px-2 py-0.5 font-semibold">
                       Expiry risk: {item.stockout.totalExpiringUnused}{" "}
                       {medicine.unit}
                     </span>
                   )}
 
                   {item.shelfCheck.needsVerification && (
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold"
-                      style={{
-                        backgroundColor: "var(--amber-soft)",
-                        color: "var(--amber-watch)",
-                      }}
-                    >
+                    <span className="pill-amber inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold">
                       <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                       Verify shelf count
                     </span>
                   )}
                 </div>
 
-                {/* Progressive disclosure */}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
                   <button
                     type="button"
@@ -364,7 +309,7 @@ export default function NetworkPage() {
                   </button>
 
                   <Link
-                    href={`/facilities/${item.facility.id}?medicine=${medicine.id}`}
+                    href={`/facilities/${item.facility.id}?medicine=${encodeURIComponent(medicine.id)}`}
                     className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:opacity-90"
                   >
                     <span>Inspect facility</span>
@@ -389,7 +334,7 @@ export default function NetworkPage() {
                         Safety reserve
                       </dt>
                       <dd className="font-semibold tabular-nums">
-                        {item.safety.reserve} {medicine.unit}
+                        {item.safety.reserve.toFixed(1)} {medicine.unit}
                       </dd>
                     </div>
                     <div>
@@ -399,7 +344,7 @@ export default function NetworkPage() {
                       <dd className="font-semibold tabular-nums">
                         {item.facility.isWarehouse
                           ? "Backup only"
-                          : `${item.safety.lendable} ${medicine.unit}`}
+                          : `${item.safety.lendable.toFixed(1)} ${medicine.unit}`}
                       </dd>
                     </div>
                     <div>

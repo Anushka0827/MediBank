@@ -4,7 +4,7 @@ import type { FacilityId, ShelfCountCheck, SimulationState } from "./types";
 
 /**
  * Flags "Verify shelf count" when recorded stock > 0 yet 0 units were dispensed
- * for 5+ consecutive recent days despite normal demand > 1/day.
+ * for 5+ consecutive recent days despite normal demand > 1/day (or after a count_wrong rejection).
  */
 export function checkShelfCount(
   state: SimulationState,

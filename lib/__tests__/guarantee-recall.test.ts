@@ -76,29 +76,21 @@ describe("Give-back guarantee recall source cascade & edge cases", () => {
   it("handles all rejection reasons and blocks approval when shelf count verification is pending", () => {
     const base = createSeedState();
 
-    // Verify shelf count check blocks approval when triggered
+    // Verify shelf count check blocks approval when triggered on C -> A (amoxicillin-500)
     const amoxCheck = checkShelfCount(base, "C", "amoxicillin-500");
     expect(amoxCheck.needsVerification).toBe(true);
 
-    // If C needs amoxicillin, proposal should be blocked until count verified
-    const blockedState = {
-      ...base,
-      batches: base.batches.map((b) =>
-        b.facilityId === "C" && b.medicineId === "amoxicillin-500"
-          ? { ...b, qty: 4 }
-          : b
-      ),
-    };
-    const blockedProp = generateProposals(blockedState).find(
-      (p) => p.receiverId === "C" && p.medicineId === "amoxicillin-500"
+    const blockedProp = generateProposals(base).find(
+      (p) => p.receiverId === "A" && p.medicineId === "amoxicillin-500"
     )!;
+    expect(blockedProp.donorId).toBe("C");
     expect(blockedProp.blockedReason).toBeDefined();
-    expect(() => approveProposal(blockedState, blockedProp)).toThrow();
+    expect(() => approveProposal(base, blockedProp)).toThrow();
 
     // Once count is entered, verification clears and approval succeeds
-    const unblocked = submitShelfCount(blockedState, "C", "amoxicillin-500", 4);
+    const unblocked = submitShelfCount(base, "C", "amoxicillin-500", 35);
     const readyProp = generateProposals(unblocked).find(
-      (p) => p.receiverId === "C" && p.medicineId === "amoxicillin-500"
+      (p) => p.receiverId === "A" && p.medicineId === "amoxicillin-500"
     )!;
     expect(readyProp.blockedReason).toBeUndefined();
     expect(() => approveProposal(unblocked, readyProp)).not.toThrow();
