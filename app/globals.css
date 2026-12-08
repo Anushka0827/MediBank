@@ -1,26 +1,97 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-fraunces), ui-serif, Georgia, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+:root {
+  color-scheme: light dark;
+  --bg-sky: light-dark(#eef6ff, #0b1320);
+  --bg-warm: light-dark(#faf7f0, #111c2d);
+  --surface: light-dark(rgba(255, 255, 255, 0.88), rgba(22, 34, 53, 0.88));
+  --surface-solid: light-dark(#ffffff, #162235);
+  --surface-muted: light-dark(#f1f5f9, #1e293b);
+  --text-primary: light-dark(#0f172a, #f1f5f9);
+  --text-secondary: light-dark(#475569, #cbd5e1);
+  --border-subtle: light-dark(rgba(148, 163, 184, 0.28), rgba(148, 163, 184, 0.22));
+  --nav-glass: light-dark(rgba(255, 255, 255, 0.82), rgba(15, 23, 42, 0.85));
+  --btn-primary-bg: light-dark(#0f172a, #e2e8f0);
+  --btn-primary-text: light-dark(#ffffff, #0f172a);
+  --lavender-accent: light-dark(#7c6ee6, #a599ff);
+  --lavender-soft: light-dark(rgba(124, 110, 230, 0.12), rgba(165, 153, 255, 0.16));
+  --coral-urgency: light-dark(#c2410c, #fb923c);
+  --coral-soft: light-dark(rgba(194, 65, 12, 0.12), rgba(251, 146, 60, 0.16));
+  --amber-watch: light-dark(#b45309, #fbbf24);
+  --amber-soft: light-dark(rgba(180, 83, 9, 0.12), rgba(251, 191, 36, 0.16));
+  --teal-ok: light-dark(#0f766e, #2dd4bf);
+  --teal-soft: light-dark(rgba(15, 118, 110, 0.12), rgba(45, 212, 191, 0.16));
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: radial-gradient(
+      circle at 12% 10%,
+      var(--bg-sky) 0%,
+      transparent 55%
+    ),
+    linear-gradient(160deg, var(--bg-sky) 0%, var(--bg-warm) 100%);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  overflow-x: hidden;
+}
+
+.glass-card {
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle);
+}
+
+.glass-nav {
+  background: var(--nav-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: var(--border-subtle);
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
 }
