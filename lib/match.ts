@@ -1,117 +1,72 @@
+import { deductBatchesFEFO, previewTransferChunksFEFO } from "./batches";
 import { getFacilityCredits } from "./credits";
-import { computeDemand, getEffectiveDemand } from "./demand";
+import { computeFacilityDemand, getEffectiveDemand } from "./demand";
 import { buildSafetyReceipt } from "./guarantee";
 import { computeDonorSafety } from "./safety";
 import { getUsableStock, simulateStockout } from "./stockout";
 import type {
   Batch,
+  DemandStats,
+  Facility,
   FacilityId,
   IncomingTransfer,
   RejectedDonor,
+  Replenishment,
   SimulationState,
   TransferProposal,
 } from "./types";
 import { checkShelfCount } from "./verify";
 
-function cloneDeductionFEFO(
-  batches: Batch[],
-  facilityId: FacilityId,
-  medicineId: string,
-  qty: number,
-  currentDay: number
-): Batch[] {
-  let remaining = qty;
-  const active = batches
-    .filter(
-      (b) =>
-        b.facilityId === facilityId &&
-        b.medicineId === medicineId &&
-        b.qty > 0 &&
-        b.expiryDay > currentDay
-    )
-    .sort((a, b) => a.expiryDay - b.expiryDay);
-
-  const takenById = new Map<string, number>();
-  for (const b of active) {
-    if (remaining <= 1e-6) break;
-    const take = Math.min(b.qty, remaining);
-    takenById.set(b.id, take);
-    remaining -= take;
-  }
-
-  return batches
-    .map((b) => {
-      const taken = takenById.get(b.id) ?? 0;
-      return taken > 0 ? { ...b, qty: Math.max(0, b.qty - taken) } : b;
-    })
-    .filter((b) => b.qty > 1e-6);
+interface ShortageCandidate {
+  receiverId: FacilityId;
+  receiverName: string;
+  medicineId: string;
+  medicineName: string;
+  unit: string;
+  coldChain: boolean;
+  stockoutDay: number;
+  usablePlusIncoming: number;
+  correctedDemand: number;
+  expiringUnusedBefore: number;
+  credits: number;
 }
 
-function getTransferredBatchesFEFO(
-  batches: Batch[],
-  facilityId: FacilityId,
-  medicineId: string,
-  qty: number,
-  currentDay: number
-): Array<{ qty: number; expiryDay: number }> {
-  let remaining = qty;
-  const active = batches
-    .filter(
-      (b) =>
-        b.facilityId === facilityId &&
-        b.medicineId === medicineId &&
-        b.qty > 0 &&
-        b.expiryDay > currentDay
-    )
-    .sort((a, b) => a.expiryDay - b.expiryDay);
-
-  const result: Array<{ qty: number; expiryDay: number }> = [];
-  for (const b of active) {
-    if (remaining <= 1e-6) break;
-    const take = Math.min(b.qty, remaining);
-    if (take > 1e-6) {
-      result.push({ qty: take, expiryDay: b.expiryDay });
-      remaining -= take;
-    }
-  }
-  return result;
+interface EligibleCandidate {
+  donorId: FacilityId;
+  donorName: string;
+  qty: number;
+  transitDays: number;
+  arrivalDay: number;
+  expiringUnusedBefore: number;
+  expiringUnusedAfter: number;
+  usableStock: number;
+  reserve: number;
+  demandStats: DemandStats;
+  normalLead: number;
+  lateLead: number;
+  backupTransit: number;
 }
 
-export function generateProposals(
+function indexReplenishments(
+  replenishments: Replenishment[]
+): Map<string, Replenishment> {
+  const map = new Map<string, Replenishment>();
+  for (const r of replenishments) {
+    map.set(`${r.facilityId}:${r.medicineId}`, r);
+  }
+  return map;
+}
+
+function findSortedShortages(
   state: SimulationState,
-  options?: { ignoreRejections?: boolean }
-): TransferProposal[] {
-  const clinics = state.facilities.filter((f) => !f.isWarehouse);
-  const warehouse =
-    state.facilities.find((f) => f.isWarehouse) ??
-    state.facilities.find((f) => f.id === "W")!;
-
-  interface ShortageCandidate {
-    receiverId: FacilityId;
-    receiverName: string;
-    medicineId: string;
-    medicineName: string;
-    unit: string;
-    coldChain: boolean;
-    stockoutDay: number;
-    usablePlusIncoming: number;
-    correctedDemand: number;
-    expiringUnusedBefore: number;
-    credits: number;
-  }
-
+  clinics: Facility[],
+  repByKey: Map<string, Replenishment>
+): ShortageCandidate[] {
   const shortages: ShortageCandidate[] = [];
 
   for (const facility of clinics) {
     for (const medicine of state.medicines) {
-      const mult = facility.id === "B" ? state.demandMultiplierB : 1;
-      const demandStats = computeDemand(
-        state.dailyRecords,
-        facility.id,
-        medicine.id,
-        state.currentDay,
-        { demandMultiplier: mult }
-      );
+      const demandStats = computeFacilityDemand(state, facility.id, medicine.id);
       const effectiveDemand = getEffectiveDemand(
         demandStats,
         state.useCorrectedDemand
@@ -130,10 +85,8 @@ export function generateProposals(
         horizonDays: 60,
       });
 
-      const rep = state.replenishments.find(
-        (r) => r.facilityId === facility.id && r.medicineId === medicine.id
-      );
-      const leadDays = rep?.leadDays ?? 7;
+      const leadDays =
+        repByKey.get(`${facility.id}:${medicine.id}`)?.leadDays ?? 7;
 
       if (
         stockout.stockoutDay !== null &&
@@ -157,14 +110,85 @@ export function generateProposals(
     }
   }
 
-  // Sort shortages: earliest stockout ascending; credits tie-break (descending); facilityId asc
+  // Sort by earliest stockout ascending; credits only break equal-day ties
   shortages.sort((a, b) => {
     if (a.stockoutDay !== b.stockoutDay) return a.stockoutDay - b.stockoutDay;
     if (a.credits !== b.credits) return b.credits - a.credits;
     return a.receiverId.localeCompare(b.receiverId);
   });
 
-  // Track virtual batches so multiple greedy proposals don't double-spend donor stock
+  return shortages;
+}
+
+function receiverConsumesWithoutWaste(
+  state: SimulationState,
+  virtualBatches: Batch[],
+  donorId: FacilityId,
+  shortage: ShortageCandidate,
+  qty: number,
+  arrivalDay: number
+): boolean {
+  const transferredChunks = previewTransferChunksFEFO(
+    virtualBatches,
+    donorId,
+    shortage.medicineId,
+    qty,
+    state.currentDay
+  );
+  const syntheticIncoming: IncomingTransfer[] = [
+    ...state.incomingTransfers.filter(
+      (t) =>
+        t.toFacilityId === shortage.receiverId &&
+        t.medicineId === shortage.medicineId
+    ),
+    ...transferredChunks.map((chunk, idx) => ({
+      id: `sim-${idx}`,
+      loanId: "sim",
+      fromFacilityId: donorId,
+      toFacilityId: shortage.receiverId,
+      medicineId: shortage.medicineId,
+      qty: chunk.qty,
+      expiryDay: chunk.expiryDay,
+      arrivalDay,
+      kind: "loan" as const,
+    })),
+  ];
+
+  const receiverAfter = simulateStockout({
+    batches: virtualBatches,
+    facilityId: shortage.receiverId,
+    medicineId: shortage.medicineId,
+    currentDay: state.currentDay,
+    dailyDemand: shortage.correctedDemand,
+    incomingTransfers: syntheticIncoming,
+    horizonDays: 60,
+  });
+
+  return (
+    receiverAfter.totalExpiringUnused <= shortage.expiringUnusedBefore + 1e-4
+  );
+}
+
+/**
+ * Generates deterministic, greedy redistribution proposals sorted by earliest stockout.
+ * Guarantees every selected donor remains above its late-lead safety reserve,
+ * and records plain-language reasons for every rejected donor.
+ */
+export function generateProposals(
+  state: SimulationState,
+  options?: { ignoreRejections?: boolean }
+): TransferProposal[] {
+  const clinics = state.facilities.filter((f) => !f.isWarehouse);
+  const warehouse =
+    state.facilities.find((f) => f.isWarehouse) ??
+    state.facilities.find((f) => f.id === "W")!;
+
+  const repByKey = indexReplenishments(state.replenishments);
+  const laneByPair = new Map(
+    state.lanes.map((l) => [`${l.from}:${l.to}`, l] as const)
+  );
+  const shortages = findSortedShortages(state, clinics, repByKey);
+
   let virtualBatches = state.batches.map((b) => ({ ...b }));
   const proposals: TransferProposal[] = [];
 
@@ -175,31 +199,13 @@ export function generateProposals(
     );
     if (neededFor20Days <= 0.5) continue;
 
-    interface EligibleCandidate {
-      donorId: FacilityId;
-      donorName: string;
-      qty: number;
-      transitDays: number;
-      arrivalDay: number;
-      expiringUnusedBefore: number;
-      expiringUnusedAfter: number;
-      usableStock: number;
-      reserve: number;
-      demandStats: ReturnType<typeof computeDemand>;
-      normalLead: number;
-      lateLead: number;
-      backupTransit: number;
-    }
-
     const eligible: EligibleCandidate[] = [];
     const rejectedDonors: RejectedDonor[] = [];
 
     for (const donor of clinics) {
       if (donor.id === shortage.receiverId) continue;
 
-      const lane = state.lanes.find(
-        (l) => l.from === donor.id && l.to === shortage.receiverId
-      );
+      const lane = laneByPair.get(`${donor.id}:${shortage.receiverId}`);
       if (!lane) {
         rejectedDonors.push({
           donorId: donor.id,
@@ -245,25 +251,28 @@ export function generateProposals(
         continue;
       }
 
-      const baseDonorMult = donor.id === "B" ? state.demandMultiplierB : 1;
-      const effectiveDonorMult =
-        priorReject === "surge_expected" ? baseDonorMult * 2 : baseDonorMult;
-
-      const donorDemand = computeDemand(
-        state.dailyRecords,
+      const baseDemand = computeFacilityDemand(
+        state,
         donor.id,
-        shortage.medicineId,
-        state.currentDay,
-        { demandMultiplier: effectiveDonorMult }
+        shortage.medicineId
       );
-      const donorRep = state.replenishments.find(
-        (r) => r.facilityId === donor.id && r.medicineId === shortage.medicineId
-      );
+      const donorDemand: DemandStats =
+        priorReject === "surge_expected"
+          ? {
+              ...baseDemand,
+              naive: baseDemand.naive * 2,
+              corrected: baseDemand.corrected * 2,
+              p90: baseDemand.p90 * 2,
+            }
+          : baseDemand;
+
+      const donorRep = repByKey.get(`${donor.id}:${shortage.medicineId}`);
       const donorUsable = getUsableStock(
         virtualBatches,
         donor.id,
         shortage.medicineId,
-        state.currentDay
+        state.currentDay,
+        state.warehouseReserved[`${donor.id}:${shortage.medicineId}`] ?? 0
       );
       const donorSafety = computeDonorSafety({
         usableStock: donorUsable,
@@ -335,63 +344,58 @@ export function generateProposals(
         continue;
       }
 
-      // Verify receiver can consume candidateQty before expiry
-      const transferredChunks = getTransferredBatchesFEFO(
-        virtualBatches,
-        donor.id,
-        shortage.medicineId,
-        candidateQty,
-        state.currentDay
-      );
-      const syntheticIncoming: IncomingTransfer[] = [
-        ...state.incomingTransfers.filter(
-          (t) =>
-            t.toFacilityId === shortage.receiverId &&
-            t.medicineId === shortage.medicineId
-        ),
-        ...transferredChunks.map((chunk, idx) => ({
-          id: `sim-${idx}`,
-          loanId: "sim",
-          fromFacilityId: donor.id,
-          toFacilityId: shortage.receiverId,
-          medicineId: shortage.medicineId,
-          qty: chunk.qty,
-          expiryDay: chunk.expiryDay,
-          arrivalDay,
-          kind: "loan" as const,
-        })),
-      ];
-
-      const receiverAfter = simulateStockout({
-        batches: virtualBatches,
-        facilityId: shortage.receiverId,
-        medicineId: shortage.medicineId,
-        currentDay: state.currentDay,
-        dailyDemand: shortage.correctedDemand,
-        incomingTransfers: syntheticIncoming,
-        horizonDays: 60,
-      });
-
+      // Binary search for max consumable qty <= candidateQty if full amount expires at receiver
       if (
-        receiverAfter.totalExpiringUnused >
-        shortage.expiringUnusedBefore + 1e-4
+        !receiverConsumesWithoutWaste(
+          state,
+          virtualBatches,
+          donor.id,
+          shortage,
+          candidateQty,
+          arrivalDay
+        )
       ) {
-        rejectedDonors.push({
-          donorId: donor.id,
-          donorName: donor.name,
-          transitDays: lane.transitDays,
-          reason: `${shortage.receiverName} cannot consume ${candidateQty} ${shortage.unit} before batch expiry.`,
-        });
-        continue;
+        let lo = 1;
+        let hi = candidateQty - 1;
+        let best = 0;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (
+            receiverConsumesWithoutWaste(
+              state,
+              virtualBatches,
+              donor.id,
+              shortage,
+              mid,
+              arrivalDay
+            )
+          ) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        if (best < 1) {
+          rejectedDonors.push({
+            donorId: donor.id,
+            donorName: donor.name,
+            transitDays: lane.transitDays,
+            reason: `${shortage.receiverName} cannot consume ${candidateQty} ${shortage.unit} before batch expiry.`,
+          });
+          continue;
+        }
+        candidateQty = best;
       }
 
-      const batchesAfter = cloneDeductionFEFO(
+      const batchesAfter = deductBatchesFEFO(
         virtualBatches,
         donor.id,
         shortage.medicineId,
         candidateQty,
         state.currentDay
-      );
+      ).updatedBatches;
+
       const donorAfter = simulateStockout({
         batches: batchesAfter,
         facilityId: donor.id,
@@ -401,9 +405,7 @@ export function generateProposals(
         horizonDays: 60,
       });
 
-      const backupLane = state.lanes.find(
-        (l) => l.from === warehouse.id && l.to === donor.id
-      );
+      const backupLane = laneByPair.get(`${warehouse.id}:${donor.id}`);
 
       eligible.push({
         donorId: donor.id,
@@ -422,7 +424,6 @@ export function generateProposals(
       });
     }
 
-    // Sort eligible donors: expiring-unused desc, transit asc
     eligible.sort((a, b) => {
       if (Math.abs(b.expiringUnusedBefore - a.expiringUnusedBefore) > 1e-6) {
         return b.expiringUnusedBefore - a.expiringUnusedBefore;
@@ -431,9 +432,7 @@ export function generateProposals(
     });
 
     const chosen = eligible[0] ?? null;
-
     if (chosen) {
-      // Any other eligible donors go into rejectedDonors as lower priority
       for (const alt of eligible.slice(1)) {
         rejectedDonors.push({
           donorId: alt.donorId,
@@ -443,16 +442,15 @@ export function generateProposals(
         });
       }
 
-      virtualBatches = cloneDeductionFEFO(
+      virtualBatches = deductBatchesFEFO(
         virtualBatches,
         chosen.donorId,
         shortage.medicineId,
         chosen.qty,
         state.currentDay
-      );
+      ).updatedBatches;
     }
 
-    // Shelf count verification block check
     const receiverShelfCheck = checkShelfCount(
       state,
       shortage.receiverId,
@@ -462,12 +460,11 @@ export function generateProposals(
       ? checkShelfCount(state, chosen.donorId, shortage.medicineId)
       : null;
 
-    let blockedReason: string | undefined;
-    if (receiverShelfCheck.needsVerification) {
-      blockedReason = receiverShelfCheck.reason;
-    } else if (donorShelfCheck?.needsVerification) {
-      blockedReason = donorShelfCheck.reason;
-    }
+    const blockedReason = receiverShelfCheck.needsVerification
+      ? receiverShelfCheck.reason
+      : donorShelfCheck?.needsVerification
+        ? donorShelfCheck.reason
+        : undefined;
 
     const receiverCoverAfterDays = chosen
       ? Math.round(

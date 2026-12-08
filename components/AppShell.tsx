@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -34,6 +34,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     state,
     proposals,
     demoStep,
+    announcement,
     setMultiplierBAction,
     toggleCorrectionAction,
     advanceDayAction,
@@ -44,6 +45,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const controlsDialogRef = useRef<HTMLDialogElement>(null);
   const moreDialogRef = useRef<HTMLDialogElement>(null);
   const [showDemoBanner, setShowDemoBanner] = useState(true);
+
+  // Safari fallback for <dialog closedby="any"> light-dismiss
+  useEffect(() => {
+    const dialogs = [controlsDialogRef.current, moreDialogRef.current].filter(
+      (d): d is HTMLDialogElement => d !== null
+    );
+    if (dialogs.length === 0 || "closedBy" in HTMLDialogElement.prototype) {
+      return;
+    }
+
+    const cleanups = dialogs.map((dialog) => {
+      let pressedOutside = false;
+      const isOutside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return (
+          e.clientX < r.left ||
+          e.clientX > r.right ||
+          e.clientY < r.top ||
+          e.clientY > r.bottom
+        );
+      };
+      const onDown = (e: PointerEvent) => {
+        pressedOutside = isOutside(e);
+      };
+      const onUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e)) dialog.close();
+      };
+      dialog.addEventListener("pointerdown", onDown);
+      dialog.addEventListener("pointerup", onUp);
+      return () => {
+        dialog.removeEventListener("pointerdown", onDown);
+        dialog.removeEventListener("pointerup", onUp);
+      };
+    });
+
+    return () => cleanups.forEach((fn) => fn());
+  }, []);
 
   const activeProposalCount = proposals.filter(
     (p) => p.donorId !== null && !p.blockedReason
@@ -143,6 +181,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         Skip to content
       </a>
+
+      <div aria-live="polite" aria-atomic="true" className="visually-hidden">
+        {announcement}
+      </div>
 
       <header className="glass-nav sticky top-0 z-30 border-b">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
@@ -371,6 +413,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <dialog
         ref={controlsDialogRef}
         aria-labelledby="mobile-controls-title"
+        {...({ closedby: "any" } as Record<string, string>)}
         className="m-0 mt-auto w-full max-w-none rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--surface-solid)] p-5 text-[var(--text-primary)] shadow-2xl"
       >
         <div className="mb-4 flex items-center justify-between">
@@ -396,6 +439,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <dialog
         ref={moreDialogRef}
         aria-labelledby="mobile-more-title"
+        {...({ closedby: "any" } as Record<string, string>)}
         className="m-0 mt-auto w-full max-w-none rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--surface-solid)] p-5 text-[var(--text-primary)] shadow-2xl"
       >
         <div className="mb-4 flex items-center justify-between">

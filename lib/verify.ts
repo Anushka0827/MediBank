@@ -1,7 +1,11 @@
-import { computeDemand } from "./demand";
+import { computeFacilityDemand } from "./demand";
 import { getUsableStock } from "./stockout";
 import type { FacilityId, ShelfCountCheck, SimulationState } from "./types";
 
+/**
+ * Flags "Verify shelf count" when recorded stock > 0 yet 0 units were dispensed
+ * for 5+ consecutive recent days despite normal demand > 1/day.
+ */
 export function checkShelfCount(
   state: SimulationState,
   facilityId: FacilityId,
@@ -18,14 +22,7 @@ export function checkShelfCount(
     state.warehouseReserved[key] ?? 0
   );
 
-  const multiplier = facilityId === "B" ? state.demandMultiplierB : 1;
-  const demandStats = computeDemand(
-    state.dailyRecords,
-    facilityId,
-    medicineId,
-    state.currentDay,
-    { demandMultiplier: multiplier }
-  );
+  const demandStats = computeFacilityDemand(state, facilityId, medicineId);
 
   if (state.verifiedCounts[key] === state.currentDay) {
     return {

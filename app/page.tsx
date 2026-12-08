@@ -258,6 +258,7 @@ export default function NetworkPage() {
             nodes={mapNodes}
             lanes={state.lanes}
             unit={medicine.unit}
+            medicineId={medicine.id}
             activeTransferPairs={activeTransferPairs}
             coldChainRequired={medicine.coldChain}
           />

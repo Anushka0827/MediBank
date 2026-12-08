@@ -1,4 +1,4 @@
-import { computeDemand } from "./demand";
+import { computeFacilityDemand } from "./demand";
 import { getUsableStock } from "./stockout";
 import type {
   FacilityId,
@@ -6,27 +6,25 @@ import type {
   SimulationState,
 } from "./types";
 
+/**
+ * Computes replenishment order quantity:
+ * max(0, p90 * leadDays + safetyStock - usableStock - incomingTransfers - openOrders).
+ */
 export function computeProcurement(
   state: SimulationState,
   facilityId: FacilityId,
   medicineId: string
 ): ProcurementRecommendation {
   const key = `${facilityId}:${medicineId}`;
-  const multiplier = facilityId === "B" ? state.demandMultiplierB : 1;
-  const demand = computeDemand(
-    state.dailyRecords,
-    facilityId,
-    medicineId,
-    state.currentDay,
-    { demandMultiplier: multiplier }
-  );
+  const demand = computeFacilityDemand(state, facilityId, medicineId);
 
   const replenishment = state.replenishments.find(
     (r) => r.facilityId === facilityId && r.medicineId === medicineId
   );
   const leadDays = replenishment?.leadDays ?? 7;
   const safetyStock = Math.round(3 * demand.corrected * 100) / 100;
-  const targetStock = Math.round((demand.p90 * leadDays + safetyStock) * 100) / 100;
+  const targetStock =
+    Math.round((demand.p90 * leadDays + safetyStock) * 100) / 100;
 
   const usableStock =
     Math.round(
@@ -71,6 +69,9 @@ export function computeProcurement(
   };
 }
 
+/**
+ * Computes procurement recommendations across all non-warehouse facilities & medicines.
+ */
 export function computeAllProcurements(
   state: SimulationState
 ): ProcurementRecommendation[] {

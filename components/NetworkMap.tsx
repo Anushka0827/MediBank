@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { FacilityId, Lane } from "@/lib/types";
 import type { UrgencyTier } from "./UrgencyBadge";
 
@@ -31,22 +31,34 @@ const TIER_FILL: Record<UrgencyTier, string> = {
   warehouse: "rgba(124, 110, 230, 0.14)",
 };
 
+const TIER_LABEL: Record<UrgencyTier, string> = {
+  act_now: "Act now",
+  watch: "Watch",
+  ok: "In stock",
+  warehouse: "Backup source",
+};
+
 export function NetworkMap({
   nodes,
   lanes,
   unit,
+  medicineId,
   activeTransferPairs,
   coldChainRequired,
 }: {
   nodes: FacilityNodeSummary[];
   lanes: Lane[];
   unit: string;
-  activeTransferPairs: Array<{ from: FacilityId; to: FacilityId; kind: "loan" | "recall" | "proposed" }>;
+  medicineId: string;
+  activeTransferPairs: Array<{
+    from: FacilityId;
+    to: FacilityId;
+    kind: "loan" | "recall" | "proposed";
+  }>;
   coldChainRequired: boolean;
 }) {
+  const router = useRouter();
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
-
-  // Deduplicate visual lines for clean schematic
   const drawnPairs = new Set<string>();
 
   return (
@@ -106,7 +118,6 @@ export function NetworkMap({
           </marker>
         </defs>
 
-        {/* Subtle district boundary backdrop */}
         <rect
           x="16"
           y="14"
@@ -119,7 +130,6 @@ export function NetworkMap({
           strokeDasharray="6 6"
         />
 
-        {/* Lanes */}
         {lanes.map((lane) => {
           const pairKey = [lane.from, lane.to].sort().join("-");
           const active = activeTransferPairs.find(
@@ -195,59 +205,68 @@ export function NetworkMap({
           );
         })}
 
-        {/* Facility nodes */}
         {nodes.map((node) => {
           const stroke = TIER_STROKE[node.tier];
           const fill = TIER_FILL[node.tier];
+          const href = `/facilities/${node.id}?medicine=${encodeURIComponent(medicineId)}`;
+          const label = `Inspect ${node.name} (${node.id}): ${node.usableStock} ${unit}, status ${TIER_LABEL[node.tier]}`;
+
           return (
-            <Link key={node.id} href={`/facilities/${node.id}`}>
-              <g className="cursor-pointer">
-                <circle
-                  cx={node.x}
-                  cy={node.y}
-                  r="34"
-                  fill="var(--surface-solid)"
-                />
-                <circle
-                  cx={node.x}
-                  cy={node.y}
-                  r="34"
-                  fill={fill}
-                  stroke={stroke}
-                  strokeWidth="2.5"
-                />
-                <text
-                  x={node.x}
-                  y={node.y - 3}
-                  textAnchor="middle"
-                  fontSize="15"
-                  fontWeight="700"
-                  fill="var(--text-primary)"
-                >
-                  {node.id}
-                </text>
-                <text
-                  x={node.x}
-                  y={node.y + 13}
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="600"
-                  fill="var(--text-secondary)"
-                >
-                  {node.usableStock} {unit}
-                </text>
-                <text
-                  x={node.x}
-                  y={node.y + 50}
-                  textAnchor="middle"
-                  fontSize="12"
-                  fontWeight="600"
-                  fill="var(--text-primary)"
-                >
-                  {node.name}
-                </text>
-              </g>
-            </Link>
+            <a
+              key={node.id}
+              href={href}
+              aria-label={label}
+              onClick={(e) => {
+                e.preventDefault();
+                router.push(href);
+              }}
+              className="cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--lavender-accent)]"
+            >
+              <circle
+                cx={node.x}
+                cy={node.y}
+                r="34"
+                fill="var(--surface-solid)"
+              />
+              <circle
+                cx={node.x}
+                cy={node.y}
+                r="34"
+                fill={fill}
+                stroke={stroke}
+                strokeWidth="2.5"
+              />
+              <text
+                x={node.x}
+                y={node.y - 3}
+                textAnchor="middle"
+                fontSize="15"
+                fontWeight="700"
+                fill="var(--text-primary)"
+              >
+                {node.id}
+              </text>
+              <text
+                x={node.x}
+                y={node.y + 13}
+                textAnchor="middle"
+                fontSize="10"
+                fontWeight="600"
+                fill="var(--text-secondary)"
+              >
+                {node.usableStock} {unit}
+              </text>
+              <text
+                x={node.x}
+                y={node.y + 50}
+                textAnchor="middle"
+                fontSize="12"
+                fontWeight="600"
+                fill="var(--text-primary)"
+              >
+                {node.name}
+              </text>
+            </a>
           );
         })}
       </svg>

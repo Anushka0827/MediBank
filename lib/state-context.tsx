@@ -28,6 +28,7 @@ import type {
   SimulationState,
   TransferProposal,
 } from "./types";
+import { isValidSimulationState } from "./validate-state";
 
 const STORAGE_KEY = "medibank_sim_state_v1";
 
@@ -98,6 +99,7 @@ interface MediBankContextValue {
   proposals: TransferProposal[];
   procurements: ProcurementRecommendation[];
   demoStep: number;
+  announcement: string;
   approveProposalAction: (proposal: TransferProposal) => void;
   rejectProposalAction: (
     proposal: TransferProposal,
@@ -137,6 +139,7 @@ export function MediBankProvider({
   const [selectedMedicineId, setSelectedMedicineId] =
     useState<string>(MAIN_MEDICINE_ID);
   const [demoStep, setDemoStep] = useState<number>(0);
+  const [announcement, setAnnouncement] = useState<string>("");
 
   useEffect(() => {
     let cancelled = false;
@@ -145,13 +148,11 @@ export function MediBankProvider({
       try {
         const raw = window.localStorage.getItem(STORAGE_KEY);
         if (raw) {
-          const parsed = JSON.parse(raw) as SimulationState;
-          if (
-            parsed &&
-            Array.isArray(parsed.facilities) &&
-            Array.isArray(parsed.batches)
-          ) {
+          const parsed: unknown = JSON.parse(raw);
+          if (isValidSimulationState(parsed)) {
             setState(parsed);
+          } else {
+            window.localStorage.removeItem(STORAGE_KEY);
           }
         }
       } catch {
@@ -179,11 +180,17 @@ export function MediBankProvider({
 
   const approveProposalAction = useCallback((proposal: TransferProposal) => {
     setState((prev) => approveProposal(prev, proposal));
+    setAnnouncement(
+      `Approved ${proposal.qty} ${proposal.unit} from ${proposal.donorName} to ${proposal.receiverName} with give-back guarantee.`
+    );
   }, []);
 
   const rejectProposalAction = useCallback(
     (proposal: TransferProposal, reason: RejectionReason) => {
       setState((prev) => rejectProposal(prev, proposal, reason));
+      setAnnouncement(
+        `Rejected proposal from ${proposal.donorName} (${reason.replace("_", " ")}). Recalculated options.`
+      );
     },
     []
   );
@@ -193,20 +200,44 @@ export function MediBankProvider({
       setState((prev) =>
         clearRejectionForGuarantee(prev, receiverId, donorId, medicineId)
       );
+      setAnnouncement(
+        `Presented give-back guarantee for ${donorId} to ${receiverId}.`
+      );
     },
     []
   );
 
   const setMultiplierBAction = useCallback((multiplier: number) => {
-    setState((prev) => setDemandMultiplierB(prev, multiplier));
+    setState((prev) => {
+      const next = setDemandMultiplierB(prev, multiplier);
+      const recallCount = next.loans.filter(
+        (l) => l.status === "recall_triggered"
+      ).length;
+      setAnnouncement(
+        recallCount >
+          prev.loans.filter((l) => l.status === "recall_triggered").length
+          ? `Demand at Hadapsar CHC set to ${multiplier}×. Give-back guarantee recall triggered.`
+          : `Demand at Hadapsar CHC set to ${multiplier}×.`
+      );
+      return next;
+    });
   }, []);
 
   const toggleCorrectionAction = useCallback((useCorrected: boolean) => {
     setState((prev) => toggleDemandCorrection(prev, useCorrected));
+    setAnnouncement(
+      useCorrected
+        ? "Censored-demand correction enabled."
+        : "Switched to naive unadjusted demand view."
+    );
   }, []);
 
   const advanceDayAction = useCallback(() => {
-    setState((prev) => advanceDay(prev));
+    setState((prev) => {
+      const next = advanceDay(prev);
+      setAnnouncement(`Simulation advanced to Day ${next.currentDay}.`);
+      return next;
+    });
   }, []);
 
   const resetDemoAction = useCallback(() => {
@@ -214,6 +245,7 @@ export function MediBankProvider({
     setState(fresh);
     setSelectedMedicineId(MAIN_MEDICINE_ID);
     setDemoStep(0);
+    setAnnouncement("Simulation reset to Day 0 seed state.");
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
@@ -224,6 +256,9 @@ export function MediBankProvider({
   const submitShelfCountAction = useCallback(
     (facilityId: FacilityId, medicineId: string, qty: number) => {
       setState((prev) => submitShelfCount(prev, facilityId, medicineId, qty));
+      setAnnouncement(
+        `Verified shelf count of ${qty} for ${facilityId}.`
+      );
     },
     []
   );
@@ -231,6 +266,9 @@ export function MediBankProvider({
   const placeOrderAction = useCallback(
     (facilityId: FacilityId, medicineId: string, qty: number) => {
       setState((prev) => placeProcurementOrder(prev, facilityId, medicineId, qty));
+      setAnnouncement(
+        `Placed replenishment order of ${qty} units for ${facilityId}.`
+      );
     },
     []
   );
@@ -289,6 +327,7 @@ export function MediBankProvider({
     }
 
     setDemoStep(next);
+    setAnnouncement(DEMO_STEPS[next].title);
     return DEMO_STEPS[next].targetPath;
   }, [demoStep]);
 
@@ -301,6 +340,7 @@ export function MediBankProvider({
       proposals,
       procurements,
       demoStep,
+      announcement,
       approveProposalAction,
       rejectProposalAction,
       presentGuaranteeAction,
@@ -319,6 +359,7 @@ export function MediBankProvider({
       proposals,
       procurements,
       demoStep,
+      announcement,
       approveProposalAction,
       rejectProposalAction,
       presentGuaranteeAction,

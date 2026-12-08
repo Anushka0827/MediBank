@@ -21,6 +21,9 @@ export interface SimulateStockoutParams {
 
 const EPS = 1e-6;
 
+/**
+ * Returns non-expired usable stock for a facility & medicine minus any reserved stock.
+ */
 export function getUsableStock(
   batches: Batch[],
   facilityId: FacilityId,
@@ -40,6 +43,10 @@ export function getUsableStock(
   return Math.max(0, total - reservedQty);
 }
 
+/**
+ * Simulates day-by-day FEFO consumption over `horizonDays` starting at `currentDay`.
+ * Returns projected stockout day, days of cover, per-batch expiry waste, and daily points.
+ */
 export function simulateStockout({
   batches,
   facilityId,
@@ -51,7 +58,7 @@ export function simulateStockout({
   reservedQty = 0,
   horizonDays = 60,
 }: SimulateStockoutParams): StockoutResult {
-  const initialBatches = batches
+  const activeBatches = batches
     .filter(
       (b) =>
         b.facilityId === facilityId &&
@@ -69,36 +76,40 @@ export function simulateStockout({
     }))
     .sort((a, b) => a.expiryDay - b.expiryDay);
 
-  // If warehouse has reserved stock, exclude it from available pool (FEFO from latest or proportional; here reduce from available)
   let reserveToDeduct = reservedQty;
-  for (let i = initialBatches.length - 1; i >= 0 && reserveToDeduct > EPS; i--) {
-    const take = Math.min(initialBatches[i].remainingQty, reserveToDeduct);
-    initialBatches[i].remainingQty -= take;
-    initialBatches[i].initialQty -= take;
+  for (let i = activeBatches.length - 1; i >= 0 && reserveToDeduct > EPS; i--) {
+    const take = Math.min(activeBatches[i].remainingQty, reserveToDeduct);
+    activeBatches[i].remainingQty -= take;
+    activeBatches[i].initialQty -= take;
     reserveToDeduct -= take;
   }
 
-  const usableStock = initialBatches.reduce(
+  const usableStock = activeBatches.reduce(
     (acc, b) => acc + b.remainingQty,
     0
   );
 
-  const relevantIncoming = incomingTransfers
-    .filter(
-      (t) =>
-        t.toFacilityId === facilityId &&
-        t.medicineId === medicineId &&
-        t.qty > EPS
-    )
-    .map((t) => ({ ...t }));
-
-  const activeBatches = initialBatches.map((b) => ({ ...b }));
-  const incomingBatchRecords: typeof initialBatches = [];
+  // Index incoming transfers by discrete arrival day for O(1) daily lookup
+  const incomingByDay = new Map<number, IncomingTransfer[]>();
+  for (const t of incomingTransfers) {
+    if (
+      t.toFacilityId === facilityId &&
+      t.medicineId === medicineId &&
+      t.qty > EPS
+    ) {
+      const arrivalDiscrete = Math.ceil(t.arrivalDay);
+      const list = incomingByDay.get(arrivalDiscrete);
+      if (list) {
+        list.push(t);
+      } else {
+        incomingByDay.set(arrivalDiscrete, [t]);
+      }
+    }
+  }
 
   let stockoutDay: number | null = null;
   const projection: DailyProjectionPoint[] = [];
 
-  // Track parallel naive stock projection for visualization
   let naiveRemaining = usableStock;
   const naiveRate = naiveDailyDemand ?? dailyDemand;
 
@@ -107,29 +118,24 @@ export function simulateStockout({
     let incomingToday = 0;
     let expiredToday = 0;
 
-    // 1. Deliver incoming transfers arriving by start of this day
-    for (const t of relevantIncoming) {
-      const arrivalDiscrete = Math.ceil(t.arrivalDay);
-      if (arrivalDiscrete === day && t.qty > EPS) {
+    const arrivals = incomingByDay.get(day);
+    if (arrivals && arrivals.length > 0) {
+      for (const t of arrivals) {
         incomingToday += t.qty;
         naiveRemaining += t.qty;
-        const newBatch = {
+        activeBatches.push({
           batchId: `incoming-${t.id}`,
           expiryDay: t.expiryDay,
           initialQty: t.qty,
           remainingQty: t.qty,
           consumedQty: 0,
           expiringUnused: 0,
-        };
-        activeBatches.push(newBatch);
-        incomingBatchRecords.push(newBatch);
-        t.qty = 0;
+        });
       }
+      // Only re-sort FEFO when new batches actually arrive
+      activeBatches.sort((a, b) => a.expiryDay - b.expiryDay);
     }
 
-    activeBatches.sort((a, b) => a.expiryDay - b.expiryDay);
-
-    // 2. Expire batches whose expiryDay <= day
     for (const b of activeBatches) {
       if (b.remainingQty > EPS && b.expiryDay <= day) {
         b.expiringUnused += b.remainingQty;
@@ -151,7 +157,6 @@ export function simulateStockout({
       stockoutDay = day;
     }
 
-    // 3. Consume dailyDemand FEFO
     let toConsume = dailyDemand;
     for (const b of activeBatches) {
       if (toConsume <= EPS) break;
@@ -179,8 +184,7 @@ export function simulateStockout({
     });
   }
 
-  const allTrackedBatches = [...activeBatches];
-  const batchWaste: BatchExpiryWaste[] = allTrackedBatches.map((b) => ({
+  const batchWaste: BatchExpiryWaste[] = activeBatches.map((b) => ({
     batchId: b.batchId,
     expiryDay: b.expiryDay,
     initialQty: Math.round(b.initialQty * 100) / 100,

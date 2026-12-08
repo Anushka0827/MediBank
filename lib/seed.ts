@@ -62,6 +62,7 @@ export const MEDICINES: Medicine[] = [
 
 export const LANES: Lane[] = [
   { from: "B", to: "A", transitDays: 1, coldChainCapable: true },
+  { from: "A", to: "B", transitDays: 1, coldChainCapable: true },
   { from: "C", to: "A", transitDays: 0.5, coldChainCapable: false },
   { from: "W", to: "B", transitDays: 2, coldChainCapable: true },
   { from: "W", to: "C", transitDays: 2, coldChainCapable: true },

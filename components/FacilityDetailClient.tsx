@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -20,7 +21,7 @@ import {
   YAxis,
 } from "recharts";
 import { getUrgencyTier, UrgencyBadge } from "@/components/UrgencyBadge";
-import { computeDemand, getEffectiveDemand } from "@/lib/demand";
+import { computeFacilityDemand, getEffectiveDemand } from "@/lib/demand";
 import { computeDonorSafety } from "@/lib/safety";
 import { useMediBank } from "@/lib/state-context";
 import { simulateStockout } from "@/lib/stockout";
@@ -41,6 +42,18 @@ export function FacilityDetailClient({
     toggleCorrectionAction,
     submitShelfCountAction,
   } = useMediBank();
+  const searchParams = useSearchParams();
+  const queryMedicine = searchParams.get("medicine");
+
+  useEffect(() => {
+    if (
+      queryMedicine &&
+      queryMedicine !== selectedMedicineId &&
+      state.medicines.some((m) => m.id === queryMedicine)
+    ) {
+      setSelectedMedicineId(queryMedicine);
+    }
+  }, [queryMedicine, selectedMedicineId, setSelectedMedicineId, state.medicines]);
 
   const mounted = useSyncExternalStore(
     emptySubscribe,
@@ -56,14 +69,7 @@ export function FacilityDetailClient({
     state.medicines.find((m) => m.id === selectedMedicineId) ??
     state.medicines[0];
 
-  const mult = facility.id === "B" ? state.demandMultiplierB : 1;
-  const demand = computeDemand(
-    state.dailyRecords,
-    facility.id,
-    medicine.id,
-    state.currentDay,
-    { demandMultiplier: mult }
-  );
+  const demand = computeFacilityDemand(state, facility.id, medicine.id);
   const effectiveDemand = getEffectiveDemand(demand, state.useCorrectedDemand);
   const incoming = state.incomingTransfers.filter(
     (t) => t.toFacilityId === facility.id && t.medicineId === medicine.id
@@ -241,7 +247,7 @@ export function FacilityDetailClient({
             <button
               type="button"
               onClick={() => toggleCorrectionAction(false)}
-              className="min-h-9 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-xs font-medium"
+              className="min-h-11 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 text-xs font-medium"
             >
               {!state.useCorrectedDemand ? "Active view" : "Preview naive"}
             </button>
@@ -286,7 +292,7 @@ export function FacilityDetailClient({
             <button
               type="button"
               onClick={() => toggleCorrectionAction(true)}
-              className="min-h-9 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3 text-xs font-medium"
+              className="min-h-11 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 text-xs font-medium"
             >
               {state.useCorrectedDemand ? "Active view" : "Enable correction"}
             </button>
@@ -356,10 +362,18 @@ export function FacilityDetailClient({
                 <XAxis
                   dataKey="day"
                   tickFormatter={(d) => `D${d}`}
-                  fontSize={12}
+                  tick={{ fill: "var(--text-secondary)", fontSize: 12 }}
                 />
-                <YAxis fontSize={12} />
+                <YAxis
+                  tick={{ fill: "var(--text-secondary)", fontSize: 12 }}
+                />
                 <Tooltip
+                  contentStyle={{
+                    backgroundColor: "var(--surface-solid)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                    borderRadius: "12px",
+                  }}
                   formatter={(value) => [`${value} ${medicine.unit}`, ""]}
                   labelFormatter={(label) => `Day ${label}`}
                 />
@@ -416,7 +430,9 @@ export function FacilityDetailClient({
             aria-expanded={showBatches}
             className="min-h-11 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-3.5 text-xs font-medium"
           >
-            {showBatches ? "Hide batches" : `Show batches (${facilityBatches.length})`}
+            {showBatches
+              ? "Hide batches"
+              : `Show batches (${facilityBatches.length})`}
           </button>
         </div>
 

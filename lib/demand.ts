@@ -1,4 +1,9 @@
-import type { DailyRecord, DemandStats, FacilityId } from "./types";
+import type {
+  DailyRecord,
+  DemandStats,
+  FacilityId,
+  SimulationState,
+} from "./types";
 
 export interface DemandOptions {
   windowDays?: number;
@@ -12,25 +17,57 @@ function percentile90(values: number[]): number {
   return sorted[Math.max(0, Math.min(sorted.length - 1, idx))];
 }
 
-function computeRolling7DayMeans(records: DailyRecord[]): number[] {
-  if (records.length === 0) return [];
-  const sorted = [...records].sort((a, b) => a.day - b.day);
+/**
+ * Computes rolling 7-day means over in-stock days in O(W) time using a sliding window.
+ */
+function computeRolling7DayMeans(sortedRecords: DailyRecord[]): number[] {
+  if (sortedRecords.length === 0) return [];
   const means: number[] = [];
 
-  for (let i = 0; i < sorted.length; i++) {
-    const endDay = sorted[i].day;
-    const startDay = endDay - 6;
-    const windowSlice = sorted.filter(
-      (r) => r.day >= startDay && r.day <= endDay && !r.stockedOut
-    );
-    if (windowSlice.length > 0) {
-      const sum = windowSlice.reduce((acc, r) => acc + r.dispensed, 0);
-      means.push(sum / windowSlice.length);
+  let left = 0;
+  let inStockCount = 0;
+  let inStockSum = 0;
+
+  for (let right = 0; right < sortedRecords.length; right++) {
+    const r = sortedRecords[right];
+    if (!r.stockedOut) {
+      inStockCount++;
+      inStockSum += r.dispensed;
+    }
+
+    const windowStartDay = r.day - 6;
+    while (left <= right && sortedRecords[left].day < windowStartDay) {
+      const removed = sortedRecords[left];
+      if (!removed.stockedOut) {
+        inStockCount--;
+        inStockSum -= removed.dispensed;
+      }
+      left++;
+    }
+
+    if (inStockCount > 0) {
+      means.push(inStockSum / inStockCount);
     }
   }
+
   return means;
 }
 
+/**
+ * Returns the scenario demand multiplier for a given facility.
+ */
+export function getFacilityDemandMultiplier(
+  state: Pick<SimulationState, "demandMultiplierB">,
+  facilityId: FacilityId
+): number {
+  return facilityId === "B" ? state.demandMultiplierB : 1;
+}
+
+/**
+ * Computes naive, censored-corrected, and 90th-percentile rolling 7-day demand
+ * for a facility and medicine prior to `currentDay`.
+ * Widens the window and sets `lowConfidence` if fewer than 7 in-stock days exist.
+ */
 export function computeDemand(
   allRecords: DailyRecord[],
   facilityId: FacilityId,
@@ -41,6 +78,8 @@ export function computeDemand(
   const baseWindow = options.windowDays ?? 30;
   const multiplier = options.demandMultiplier ?? 1;
 
+  // When a scenario spike multiplier (> 1) is active, anchor on pre-spike baseline
+  // so simulated high-dispensing days do not compound the multiplier.
   const referenceDay = multiplier !== 1 ? Math.min(currentDay, 0) : currentDay;
 
   const facilityRecords = allRecords
@@ -99,6 +138,29 @@ export function computeDemand(
   };
 }
 
+/**
+ * Convenience helper to compute demand using state's facility multiplier.
+ */
+export function computeFacilityDemand(
+  state: Pick<
+    SimulationState,
+    "dailyRecords" | "currentDay" | "demandMultiplierB"
+  >,
+  facilityId: FacilityId,
+  medicineId: string
+): DemandStats {
+  return computeDemand(
+    state.dailyRecords,
+    facilityId,
+    medicineId,
+    state.currentDay,
+    { demandMultiplier: getFacilityDemandMultiplier(state, facilityId) }
+  );
+}
+
+/**
+ * Selects either censored-corrected or naive daily demand.
+ */
 export function getEffectiveDemand(
   stats: DemandStats,
   useCorrectedDemand: boolean

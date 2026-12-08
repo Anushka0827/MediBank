@@ -1,8 +1,8 @@
-import { computeDemand } from "./demand";
+import { deductBatchesFEFO } from "./batches";
+import { computeFacilityDemand } from "./demand";
 import { computeDonorSafety } from "./safety";
 import { getUsableStock } from "./stockout";
 import type {
-  Batch,
   DemandStats,
   FacilityId,
   IncomingTransfer,
@@ -11,6 +11,10 @@ import type {
   SimulationState,
 } from "./types";
 
+/**
+ * Builds the pre-approval safety receipt showing donor post-loan cover at 2× demand
+ * and replacement arrival windows (normal backup vs late replenishment).
+ */
 export function buildSafetyReceipt(params: {
   donorId: FacilityId;
   donorName: string;
@@ -50,56 +54,14 @@ export function buildSafetyReceipt(params: {
   };
 }
 
-function deductBatchesFEFO(
-  batches: Batch[],
-  facilityId: FacilityId,
-  medicineId: string,
-  qtyNeeded: number,
-  currentDay: number
-): { updatedBatches: Batch[]; takenQty: number; weightedExpiryDay: number } {
-  let remaining = qtyNeeded;
-  let takenQty = 0;
-  let minExpiry = 9999;
-
-  const sortedIds = batches
-    .filter(
-      (b) =>
-        b.facilityId === facilityId &&
-        b.medicineId === medicineId &&
-        b.qty > 0 &&
-        b.expiryDay > currentDay
-    )
-    .sort((a, b) => a.expiryDay - b.expiryDay)
-    .map((b) => b.id);
-
-  const takenById = new Map<string, number>();
-  for (const id of sortedIds) {
-    if (remaining <= 1e-6) break;
-    const batch = batches.find((b) => b.id === id);
-    if (!batch) continue;
-    const take = Math.min(batch.qty, remaining);
-    takenById.set(id, take);
-    remaining -= take;
-    takenQty += take;
-    if (take > 0 && batch.expiryDay < minExpiry) {
-      minExpiry = batch.expiryDay;
-    }
-  }
-
-  const updatedBatches = batches
-    .map((b) => {
-      const taken = takenById.get(b.id) ?? 0;
-      return taken > 0 ? { ...b, qty: Math.max(0, b.qty - taken) } : b;
-    })
-    .filter((b) => b.qty > 1e-6);
-
-  return {
-    updatedBatches,
-    takenQty,
-    weightedExpiryDay: minExpiry === 9999 ? currentDay + 180 : minExpiry,
-  };
-}
-
+/**
+ * Evaluates all approved loans against the donor's current days of cover.
+ * If cover drops below backup transit + 5-day buffer OR normal replenishment lead,
+ * triggers recall in strict source order:
+ * (1) reserved warehouse stock,
+ * (2) unused loaned units at receiver above receiver's own reserve,
+ * (3) district officer escalation (never creates a new stockout).
+ */
 export function evaluateRecallTriggers(state: SimulationState): SimulationState {
   let nextBatches = state.batches.map((b) => ({ ...b }));
   const nextIncoming = state.incomingTransfers.map((t) => ({ ...t }));
@@ -110,13 +72,10 @@ export function evaluateRecallTriggers(state: SimulationState): SimulationState 
   const nextLoans: Loan[] = state.loans.map((loan) => {
     if (loan.status !== "approved") return loan;
 
-    const donorMult = loan.donorId === "B" ? state.demandMultiplierB : 1;
-    const donorDemand = computeDemand(
-      state.dailyRecords,
+    const donorDemand = computeFacilityDemand(
+      state,
       loan.donorId,
-      loan.medicineId,
-      state.currentDay,
-      { demandMultiplier: donorMult }
+      loan.medicineId
     );
 
     if (donorDemand.corrected <= 0) return loan;
@@ -129,11 +88,13 @@ export function evaluateRecallTriggers(state: SimulationState): SimulationState 
     );
     const incomingToDonor = nextIncoming
       .filter(
-        (t) => t.toFacilityId === loan.donorId && t.medicineId === loan.medicineId
+        (t) =>
+          t.toFacilityId === loan.donorId && t.medicineId === loan.medicineId
       )
       .reduce((acc, t) => acc + t.qty, 0);
 
-    const donorCoverDays = (donorStock + incomingToDonor) / donorDemand.corrected;
+    const donorCoverDays =
+      (donorStock + incomingToDonor) / donorDemand.corrected;
 
     const backupLane = state.lanes.find(
       (l) => l.from === loan.replacementSource && l.to === loan.donorId
@@ -151,12 +112,16 @@ export function evaluateRecallTriggers(state: SimulationState): SimulationState 
     if (!shouldTrigger) return loan;
 
     anyChanged = true;
+    let remainingRecallNeeded = loan.qty;
+    let totalRecalled = 0;
+    let primarySource: Loan["recallSource"] = "district_officer";
+
     const wKey = `${loan.replacementSource}:${loan.medicineId}`;
     const reservedAvail = nextWarehouseReserved[wKey] ?? 0;
 
-    // 1. Try reserved warehouse stock first
+    // 1. Reserved warehouse stock
     if (reservedAvail > 0) {
-      const qtyFromW = Math.min(loan.qty, reservedAvail);
+      const qtyFromW = Math.min(remainingRecallNeeded, reservedAvail);
       const deduction = deductBatchesFEFO(
         nextBatches,
         loan.replacementSource,
@@ -164,123 +129,131 @@ export function evaluateRecallTriggers(state: SimulationState): SimulationState 
         qtyFromW,
         state.currentDay
       );
-      if (deduction.takenQty > 0) {
+      if (deduction.totalTaken > 0) {
         nextBatches = deduction.updatedBatches;
         nextWarehouseReserved[wKey] = Math.max(
           0,
-          reservedAvail - deduction.takenQty
+          reservedAvail - deduction.totalTaken
         );
         const recallTransfer: IncomingTransfer = {
-          id: `recall-${loan.id}-d${state.currentDay}`,
+          id: `recall-w-${loan.id}-d${state.currentDay}`,
           loanId: loan.id,
           fromFacilityId: loan.replacementSource,
           toFacilityId: loan.donorId,
           medicineId: loan.medicineId,
-          qty: deduction.takenQty,
-          expiryDay: deduction.weightedExpiryDay,
+          qty: deduction.totalTaken,
+          expiryDay: deduction.earliestExpiryDay,
           arrivalDay: state.currentDay + backupTransit,
           kind: "recall",
         };
         nextIncoming.push(recallTransfer);
+        totalRecalled += deduction.totalTaken;
+        remainingRecallNeeded = Math.max(
+          0,
+          remainingRecallNeeded - deduction.totalTaken
+        );
+        primarySource = "warehouse";
+
         nextAudit.push({
           day: state.currentDay,
           actor: "Give-Back Guarantee",
           action: "Recall triggered (Warehouse)",
-          details: `${loan.donorId} cover dropped to ${donorCoverDays.toFixed(1)}d (< ${Math.max(backupTransit + 5, normalLeadDays)}d). Dispatched ${deduction.takenQty} reserved units from ${loan.replacementSource} (arrives day ${state.currentDay + backupTransit}).`,
+          details: `${loan.donorId} cover dropped to ${donorCoverDays.toFixed(1)}d (< ${Math.max(backupTransit + 5, normalLeadDays)}d). Dispatched ${deduction.totalTaken} reserved units from ${loan.replacementSource} (arrives day ${state.currentDay + backupTransit}).`,
         });
-
-        return {
-          ...loan,
-          status: "recall_triggered",
-          recallSource: "warehouse",
-          recallQty: deduction.takenQty,
-          recallDay: state.currentDay,
-        };
       }
     }
 
-    // 2. Try unused loaned units at receiver, only if receiver stays above its own reserve
-    const receiverMult = loan.receiverId === "B" ? state.demandMultiplierB : 1;
-    const receiverDemand = computeDemand(
-      state.dailyRecords,
-      loan.receiverId,
-      loan.medicineId,
-      state.currentDay,
-      { demandMultiplier: receiverMult }
-    );
-    const receiverRep = state.replenishments.find(
-      (r) =>
-        r.facilityId === loan.receiverId && r.medicineId === loan.medicineId
-    );
-    const receiverStock = getUsableStock(
-      nextBatches,
-      loan.receiverId,
-      loan.medicineId,
-      state.currentDay
-    );
-    const receiverSafety = computeDonorSafety({
-      usableStock: receiverStock,
-      demandStats: receiverDemand,
-      lateLeadDays: receiverRep?.lateLeadDays ?? 14,
-    });
-    const safeRecallQty = Math.floor(
-      Math.min(loan.qty, receiverSafety.lendable)
-    );
-    const returnLane = state.lanes.find(
-      (l) => l.from === loan.receiverId && l.to === loan.donorId
-    );
-
-    if (safeRecallQty > 0 && returnLane) {
-      const deduction = deductBatchesFEFO(
+    // 2. Unused loaned units at receiver, only if receiver stays above its own reserve
+    if (remainingRecallNeeded > 0) {
+      const receiverDemand = computeFacilityDemand(
+        state,
+        loan.receiverId,
+        loan.medicineId
+      );
+      const receiverRep = state.replenishments.find(
+        (r) =>
+          r.facilityId === loan.receiverId && r.medicineId === loan.medicineId
+      );
+      const receiverStock = getUsableStock(
         nextBatches,
         loan.receiverId,
         loan.medicineId,
-        safeRecallQty,
         state.currentDay
       );
-      if (deduction.takenQty > 0) {
-        nextBatches = deduction.updatedBatches;
-        nextIncoming.push({
-          id: `recall-rec-${loan.id}-d${state.currentDay}`,
-          loanId: loan.id,
-          fromFacilityId: loan.receiverId,
-          toFacilityId: loan.donorId,
-          medicineId: loan.medicineId,
-          qty: deduction.takenQty,
-          expiryDay: deduction.weightedExpiryDay,
-          arrivalDay: state.currentDay + returnLane.transitDays,
-          kind: "recall",
-        });
-        nextAudit.push({
-          day: state.currentDay,
-          actor: "Give-Back Guarantee",
-          action: "Recall triggered (Receiver excess)",
-          details: `Recalled ${deduction.takenQty} unused units from ${loan.receiverId} to ${loan.donorId} while keeping ${loan.receiverId} above reserve (${receiverSafety.reserve}).`,
-        });
+      const receiverSafety = computeDonorSafety({
+        usableStock: receiverStock,
+        demandStats: receiverDemand,
+        lateLeadDays: receiverRep?.lateLeadDays ?? 14,
+      });
+      const safeRecallQty = Math.floor(
+        Math.min(remainingRecallNeeded, receiverSafety.lendable)
+      );
+      const returnLane =
+        state.lanes.find(
+          (l) => l.from === loan.receiverId && l.to === loan.donorId
+        ) ??
+        state.lanes.find(
+          (l) => l.from === loan.donorId && l.to === loan.receiverId
+        );
 
-        return {
-          ...loan,
-          status: "recall_triggered",
-          recallSource: "receiver",
-          recallQty: deduction.takenQty,
-          recallDay: state.currentDay,
-        };
+      if (safeRecallQty > 0 && returnLane) {
+        const deduction = deductBatchesFEFO(
+          nextBatches,
+          loan.receiverId,
+          loan.medicineId,
+          safeRecallQty,
+          state.currentDay
+        );
+        if (deduction.totalTaken > 0) {
+          nextBatches = deduction.updatedBatches;
+          nextIncoming.push({
+            id: `recall-rec-${loan.id}-d${state.currentDay}`,
+            loanId: loan.id,
+            fromFacilityId: loan.receiverId,
+            toFacilityId: loan.donorId,
+            medicineId: loan.medicineId,
+            qty: deduction.totalTaken,
+            expiryDay: deduction.earliestExpiryDay,
+            arrivalDay: state.currentDay + returnLane.transitDays,
+            kind: "recall",
+          });
+          totalRecalled += deduction.totalTaken;
+          remainingRecallNeeded = Math.max(
+            0,
+            remainingRecallNeeded - deduction.totalTaken
+          );
+          if (primarySource === "district_officer") {
+            primarySource = "receiver";
+          }
+
+          nextAudit.push({
+            day: state.currentDay,
+            actor: "Give-Back Guarantee",
+            action: "Recall triggered (Receiver excess)",
+            details: `Recalled ${deduction.totalTaken} unused units from ${loan.receiverId} to ${loan.donorId} while keeping ${loan.receiverId} above reserve (${receiverSafety.reserve}).`,
+          });
+        }
       }
     }
 
-    // 3. Escalate to district officer (never recall in a way that creates a new stockout)
-    nextAudit.push({
-      day: state.currentDay,
-      actor: "Give-Back Guarantee",
-      action: "Escalated to District Officer",
-      details: `${loan.donorId} triggered recall (${donorCoverDays.toFixed(1)}d cover), but warehouse & receiver buffer cannot cover without creating a new stockout. Escalated for emergency dispatch.`,
-    });
+    // 3. Escalate any remaining shortfall to District Officer (never create a new stockout)
+    if (remainingRecallNeeded > 0) {
+      if (totalRecalled === 0) {
+        primarySource = "district_officer";
+      }
+      nextAudit.push({
+        day: state.currentDay,
+        actor: "Give-Back Guarantee",
+        action: "Escalated to District Officer",
+        details: `${loan.donorId} triggered recall (${donorCoverDays.toFixed(1)}d cover); ${remainingRecallNeeded} remaining unit(s) escalated so neither warehouse nor ${loan.receiverId} drops below reserve.`,
+      });
+    }
 
     return {
       ...loan,
       status: "recall_triggered",
-      recallSource: "district_officer",
-      recallQty: 0,
+      recallSource: primarySource,
+      recallQty: totalRecalled,
       recallDay: state.currentDay,
     };
   });

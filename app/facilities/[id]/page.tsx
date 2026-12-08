@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { FacilityDetailClient } from "@/components/FacilityDetailClient";
 import type { FacilityId } from "@/lib/types";
 
@@ -15,5 +16,15 @@ export default async function FacilityPage({
       ? upper
       : "A";
 
-  return <FacilityDetailClient facilityId={validId} />;
+  return (
+    <Suspense
+      fallback={
+        <div className="glass-card rounded-3xl p-6 text-sm text-[var(--text-secondary)]">
+          Loading facility details…
+        </div>
+      }
+    >
+      <FacilityDetailClient facilityId={validId} />
+    </Suspense>
+  );
 }
