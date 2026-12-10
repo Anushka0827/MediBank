@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
@@ -48,58 +48,69 @@ export function FacilityDetailClient({
     state.medicines.find((m) => m.id === selectedMedicineId) ??
     state.medicines[0];
 
-  const demand = computeFacilityDemand(state, facility.id, medicine.id);
-  const effectiveDemand = getEffectiveDemand(demand, state.useCorrectedDemand);
-  const incoming = state.incomingTransfers.filter(
-    (t) => t.toFacilityId === facility.id && t.medicineId === medicine.id
-  );
-  const wReserved =
-    state.warehouseReserved[`${facility.id}:${medicine.id}`] ?? 0;
-
-  const stockout = simulateStockout({
-    batches: state.batches,
-    facilityId: facility.id,
-    medicineId: medicine.id,
-    currentDay: state.currentDay,
-    dailyDemand: effectiveDemand,
-    naiveDailyDemand: demand.naive,
-    incomingTransfers: incoming,
-    reservedQty: wReserved,
-    horizonDays: 30,
-  });
-
-  const naiveStockout = simulateStockout({
-    batches: state.batches,
-    facilityId: facility.id,
-    medicineId: medicine.id,
-    currentDay: state.currentDay,
-    dailyDemand: demand.naive,
-    incomingTransfers: incoming,
-    reservedQty: wReserved,
-    horizonDays: 30,
-  });
-
-  const rep = state.replenishments.find(
-    (r) => r.facilityId === facility.id && r.medicineId === medicine.id
-  );
-  const leadDays = rep?.leadDays ?? 7;
-  const safety = computeDonorSafety({
-    usableStock: stockout.usableStock,
-    demandStats: demand,
-    lateLeadDays: rep?.lateLeadDays ?? 14,
-  });
-  const shelfCheck = checkShelfCount(state, facility.id, medicine.id);
-  const tier = getUrgencyTier(
-    stockout.daysOfCover,
+  const {
+    demand,
+    stockout,
+    naiveDaysOfCover,
     leadDays,
-    facility.isWarehouse
-  );
+    lateLeadDays,
+    safety,
+    shelfCheck,
+    tier,
+    facilityBatches,
+  } = useMemo(() => {
+    const demandStats = computeFacilityDemand(state, facility.id, medicine.id);
+    const effectiveDemand = getEffectiveDemand(
+      demandStats,
+      state.useCorrectedDemand
+    );
+    const incoming = state.incomingTransfers.filter(
+      (t) => t.toFacilityId === facility.id && t.medicineId === medicine.id
+    );
+    const wReserved =
+      state.warehouseReserved[`${facility.id}:${medicine.id}`] ?? 0;
 
-  const facilityBatches = state.batches
-    .filter(
-      (b) => b.facilityId === facility.id && b.medicineId === medicine.id
-    )
-    .sort((a, b) => a.expiryDay - b.expiryDay);
+    const sim = simulateStockout({
+      batches: state.batches,
+      facilityId: facility.id,
+      medicineId: medicine.id,
+      currentDay: state.currentDay,
+      dailyDemand: effectiveDemand,
+      naiveDailyDemand: demandStats.naive,
+      incomingTransfers: incoming,
+      reservedQty: wReserved,
+      horizonDays: 30,
+    });
+
+    const naiveCover =
+      demandStats.naive > 0 ? sim.usableStock / demandStats.naive : 999;
+
+    const rep = state.replenishments.find(
+      (r) => r.facilityId === facility.id && r.medicineId === medicine.id
+    );
+    const normalLead = rep?.leadDays ?? 7;
+    const lateLead = rep?.lateLeadDays ?? 14;
+
+    return {
+      demand: demandStats,
+      stockout: sim,
+      naiveDaysOfCover: naiveCover,
+      leadDays: normalLead,
+      lateLeadDays: lateLead,
+      safety: computeDonorSafety({
+        usableStock: sim.usableStock,
+        demandStats,
+        lateLeadDays: lateLead,
+      }),
+      shelfCheck: checkShelfCount(state, facility.id, medicine.id),
+      tier: getUrgencyTier(sim.daysOfCover, normalLead, facility.isWarehouse),
+      facilityBatches: state.batches
+        .filter(
+          (b) => b.facilityId === facility.id && b.medicineId === medicine.id
+        )
+        .sort((a, b) => a.expiryDay - b.expiryDay),
+    };
+  }, [state, facility.id, facility.isWarehouse, medicine.id]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -117,7 +128,7 @@ export function FacilityDetailClient({
               {facility.name} ({facility.id})
             </h1>
             <p className="text-xs text-[var(--text-secondary)]">
-              Lead time: {leadDays}d normal · {rep?.lateLeadDays ?? 14}d late
+              Lead time: {leadDays}d normal · {lateLeadDays}d late
             </p>
           </div>
         </div>
@@ -179,7 +190,7 @@ export function FacilityDetailClient({
                 ? `${(stockout.usableStock / demand.naive).toFixed(1)} days`
                 : "60+ days"}
             </strong>
-            {naiveStockout.daysOfCover > leadDays && (
+            {naiveDaysOfCover > leadDays && (
               <span className="ml-2 text-xs text-[var(--teal-ok)]">
                 (above {leadDays}d lead time — hides urgency)
               </span>

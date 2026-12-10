@@ -1,8 +1,10 @@
-import { computeFacilityDemand } from "./demand";
+import { computeFacilityDemand, indexDailyRecords } from "./demand";
 import { getUsableStock } from "./stockout";
 import type {
+  DailyRecord,
   FacilityId,
   ProcurementRecommendation,
+  Replenishment,
   SimulationState,
 } from "./types";
 
@@ -13,15 +15,24 @@ import type {
 export function computeProcurement(
   state: SimulationState,
   facilityId: FacilityId,
-  medicineId: string
+  medicineId: string,
+  recordsIndex?: Map<string, DailyRecord[]>,
+  replenishment?: Replenishment
 ): ProcurementRecommendation {
   const key = `${facilityId}:${medicineId}`;
-  const demand = computeFacilityDemand(state, facilityId, medicineId);
-
-  const replenishment = state.replenishments.find(
-    (r) => r.facilityId === facilityId && r.medicineId === medicineId
+  const demand = computeFacilityDemand(
+    state,
+    facilityId,
+    medicineId,
+    recordsIndex
   );
-  const leadDays = replenishment?.leadDays ?? 7;
+
+  const rep =
+    replenishment ??
+    state.replenishments.find(
+      (r) => r.facilityId === facilityId && r.medicineId === medicineId
+    );
+  const leadDays = rep?.leadDays ?? 7;
   const safetyStock = Math.round(3 * demand.corrected * 100) / 100;
   const targetStock =
     Math.round((demand.p90 * leadDays + safetyStock) * 100) / 100;
@@ -75,11 +86,26 @@ export function computeProcurement(
 export function computeAllProcurements(
   state: SimulationState
 ): ProcurementRecommendation[] {
+  const recordsIndex = indexDailyRecords(state.dailyRecords);
+  const repByKey = new Map(
+    state.replenishments.map(
+      (r) => [`${r.facilityId}:${r.medicineId}`, r] as const
+    )
+  );
   const results: ProcurementRecommendation[] = [];
+
   for (const facility of state.facilities) {
     if (facility.isWarehouse) continue;
     for (const medicine of state.medicines) {
-      results.push(computeProcurement(state, facility.id, medicine.id));
+      results.push(
+        computeProcurement(
+          state,
+          facility.id,
+          medicine.id,
+          recordsIndex,
+          repByKey.get(`${facility.id}:${medicine.id}`)
+        )
+      );
     }
   }
   return results;

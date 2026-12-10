@@ -3,6 +3,7 @@ import {
   computeDemand,
   computeFacilityDemand,
   getEffectiveDemand,
+  indexDailyRecords,
 } from "../demand";
 import { createSeedState } from "../seed";
 import { getUsableStock, simulateStockout } from "../stockout";
@@ -73,9 +74,18 @@ describe("Demand & Stockout unit edge cases", () => {
     expect(sim.stockoutDay).toBe(9);
   });
 
-  it("scales only facility B in computeFacilityDemand", () => {
+  it("scales only facility B in computeFacilityDemand and matches indexed lookup identically", () => {
     const state = { ...createSeedState(), demandMultiplierB: 4 };
     expect(computeFacilityDemand(state, "B", "paracetamol-500").corrected).toBe(8);
     expect(computeFacilityDemand(state, "A", "paracetamol-500").corrected).toBe(1.25);
+
+    const index = indexDailyRecords(state.dailyRecords);
+    for (const f of state.facilities) {
+      for (const m of state.medicines) {
+        expect(computeFacilityDemand(state, f.id, m.id, index)).toEqual(
+          computeFacilityDemand(state, f.id, m.id)
+        );
+      }
+    }
   });
 });

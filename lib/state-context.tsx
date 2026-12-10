@@ -92,6 +92,68 @@ export const DEMO_STEPS: DemoStepInfo[] = [
   },
 ];
 
+const DEMO_STEP_HANDLERS: Record<
+  number,
+  (prev: SimulationState) => SimulationState
+> = {
+  1: () => toggleDemandCorrection(createSeedState(), false),
+  2: (prev) => toggleDemandCorrection(prev, true),
+  3: (prev) => {
+    const base = prev.useCorrectedDemand
+      ? prev
+      : toggleDemandCorrection(prev, true);
+    return clearRejectionForGuarantee(base, "A", "B", MAIN_MEDICINE_ID);
+  },
+  4: (prev) => {
+    const clean = clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID);
+    const prop = generateProposals(clean).find(
+      (p) => p.receiverId === "A" && p.medicineId === MAIN_MEDICINE_ID
+    );
+    return prop ? rejectProposal(clean, prop, "surge_expected") : clean;
+  },
+  5: (prev) => clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID),
+  6: (prev) => {
+    let cur = clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID);
+    const alreadyApproved = cur.loans.some(
+      (l) =>
+        l.donorId === "B" &&
+        l.receiverId === "A" &&
+        l.medicineId === MAIN_MEDICINE_ID &&
+        (l.status === "approved" || l.status === "recall_triggered")
+    );
+    if (!alreadyApproved) {
+      const prop = generateProposals(cur).find(
+        (p) => p.receiverId === "A" && p.medicineId === MAIN_MEDICINE_ID
+      );
+      if (prop) cur = approveProposal(cur, prop);
+    }
+    return setDemandMultiplierB(cur, 6);
+  },
+};
+
+function serializeForStorage(state: SimulationState): string {
+  // Pre-day-0 records are deterministic from createSeedState(); only persist day >= 0 deltas.
+  return JSON.stringify({
+    ...state,
+    dailyRecords: state.dailyRecords.filter((r) => r.day >= 0),
+  });
+}
+
+function hydrateFromStorage(
+  parsed: SimulationState,
+  seed: SimulationState
+): SimulationState {
+  const hasHistorical = parsed.dailyRecords.some((r) => r.day < 0);
+  if (hasHistorical) return parsed;
+  return {
+    ...parsed,
+    dailyRecords: [
+      ...seed.dailyRecords,
+      ...parsed.dailyRecords.filter((r) => r.day >= 0),
+    ],
+  };
+}
+
 interface MediBankContextValue {
   state: SimulationState;
   hydrated: boolean;
@@ -147,7 +209,11 @@ export function MediBankProvider({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const commitState = useCallback(
-    (nextOrUpdater: SimulationState | ((prev: SimulationState) => SimulationState)) => {
+    (
+      nextOrUpdater:
+        | SimulationState
+        | ((prev: SimulationState) => SimulationState)
+    ) => {
       const next =
         typeof nextOrUpdater === "function"
           ? nextOrUpdater(stateRef.current)
@@ -168,7 +234,7 @@ export function MediBankProvider({
         if (raw) {
           const parsed: unknown = JSON.parse(raw);
           if (isValidSimulationState(parsed)) {
-            commitState(parsed);
+            commitState(hydrateFromStorage(parsed, stateRef.current));
           } else {
             window.localStorage.removeItem(STORAGE_KEY);
           }
@@ -187,7 +253,7 @@ export function MediBankProvider({
   useEffect(() => {
     if (!hydrated) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(STORAGE_KEY, serializeForStorage(state));
     } catch {
       // Ignore storage write errors
     }
@@ -319,52 +385,9 @@ export function MediBankProvider({
     setSelectedMedicineId(MAIN_MEDICINE_ID);
     setActionError(null);
 
-    if (nextStep === 1) {
-      commitState(toggleDemandCorrection(createSeedState(), false));
-    } else if (nextStep === 2) {
-      commitState((prev) => toggleDemandCorrection(prev, true));
-    } else if (nextStep === 3) {
-      commitState((prev) => {
-        const base = prev.useCorrectedDemand
-          ? prev
-          : toggleDemandCorrection(prev, true);
-        return clearRejectionForGuarantee(base, "A", "B", MAIN_MEDICINE_ID);
-      });
-    } else if (nextStep === 4) {
-      commitState((prev) => {
-        const clean = clearRejectionForGuarantee(
-          prev,
-          "A",
-          "B",
-          MAIN_MEDICINE_ID
-        );
-        const prop = generateProposals(clean).find(
-          (p) => p.receiverId === "A" && p.medicineId === MAIN_MEDICINE_ID
-        );
-        return prop ? rejectProposal(clean, prop, "surge_expected") : clean;
-      });
-    } else if (nextStep === 5) {
-      commitState((prev) =>
-        clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID)
-      );
-    } else if (nextStep === 6) {
-      commitState((prev) => {
-        let cur = clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID);
-        const alreadyApproved = cur.loans.some(
-          (l) =>
-            l.donorId === "B" &&
-            l.receiverId === "A" &&
-            l.medicineId === MAIN_MEDICINE_ID &&
-            (l.status === "approved" || l.status === "recall_triggered")
-        );
-        if (!alreadyApproved) {
-          const prop = generateProposals(cur).find(
-            (p) => p.receiverId === "A" && p.medicineId === MAIN_MEDICINE_ID
-          );
-          if (prop) cur = approveProposal(cur, prop);
-        }
-        return setDemandMultiplierB(cur, 6);
-      });
+    const handler = DEMO_STEP_HANDLERS[nextStep];
+    if (handler) {
+      commitState(handler);
     }
 
     setDemoStep(nextStep);

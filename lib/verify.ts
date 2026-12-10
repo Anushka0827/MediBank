@@ -1,15 +1,21 @@
 import { computeFacilityDemand } from "./demand";
 import { getUsableStock } from "./stockout";
-import type { FacilityId, ShelfCountCheck, SimulationState } from "./types";
+import type {
+  DailyRecord,
+  FacilityId,
+  ShelfCountCheck,
+  SimulationState,
+} from "./types";
 
 /**
  * Flags "Verify shelf count" when recorded stock > 0 yet 0 units were dispensed
- * for 5+ consecutive recent days despite normal demand > 1/day (or after a count_wrong rejection).
+ * for 5+ consecutive recent days despite normal demand > 1/day.
  */
 export function checkShelfCount(
   state: SimulationState,
   facilityId: FacilityId,
-  medicineId: string
+  medicineId: string,
+  recordsIndex?: Map<string, DailyRecord[]>
 ): ShelfCountCheck {
   const key = `${facilityId}:${medicineId}`;
   const medicine = state.medicines.find((m) => m.id === medicineId);
@@ -22,7 +28,12 @@ export function checkShelfCount(
     state.warehouseReserved[key] ?? 0
   );
 
-  const demandStats = computeFacilityDemand(state, facilityId, medicineId);
+  const demandStats = computeFacilityDemand(
+    state,
+    facilityId,
+    medicineId,
+    recordsIndex
+  );
 
   if (state.verifiedCounts[key] === state.currentDay) {
     return {
@@ -35,18 +46,21 @@ export function checkShelfCount(
     };
   }
 
-  const recordsDesc = state.dailyRecords
-    .filter(
-      (r) =>
-        r.facilityId === facilityId &&
-        r.medicineId === medicineId &&
-        r.day < state.currentDay
-    )
-    .sort((a, b) => b.day - a.day);
+  const bucket = recordsIndex?.get(key);
+  const sortedAsc = bucket
+    ? bucket.filter((r) => r.day < state.currentDay)
+    : state.dailyRecords
+        .filter(
+          (r) =>
+            r.facilityId === facilityId &&
+            r.medicineId === medicineId &&
+            r.day < state.currentDay
+        )
+        .sort((a, b) => a.day - b.day);
 
   let consecutiveZeroDays = 0;
-  for (const r of recordsDesc) {
-    if (r.dispensed <= 0) {
+  for (let i = sortedAsc.length - 1; i >= 0; i--) {
+    if (sortedAsc[i].dispensed <= 0) {
       consecutiveZeroDays++;
     } else {
       break;

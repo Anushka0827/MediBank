@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -13,7 +13,11 @@ import { MedicineSelector } from "@/components/MedicineSelector";
 import { NetworkMap, type FacilityNodeSummary } from "@/components/NetworkMap";
 import { getUrgencyTier, UrgencyBadge } from "@/components/UrgencyBadge";
 import { getFacilityCredits } from "@/lib/credits";
-import { computeFacilityDemand, getEffectiveDemand } from "@/lib/demand";
+import {
+  computeFacilityDemand,
+  getEffectiveDemand,
+  indexDailyRecords,
+} from "@/lib/demand";
 import { computeDonorSafety } from "@/lib/safety";
 import { useMediBank } from "@/lib/state-context";
 import { simulateStockout } from "@/lib/stockout";
@@ -30,59 +34,72 @@ export default function NetworkPage() {
     state.medicines.find((m) => m.id === selectedMedicineId) ??
     state.medicines[0];
 
-  const facilitySummaries = state.facilities.map((facility) => {
-    const demand = computeFacilityDemand(state, facility.id, medicine.id);
-    const effectiveDemand = getEffectiveDemand(
-      demand,
-      state.useCorrectedDemand
-    );
-    const incoming = state.incomingTransfers.filter(
-      (t) => t.toFacilityId === facility.id && t.medicineId === medicine.id
-    );
-    const wReserved =
-      state.warehouseReserved[`${facility.id}:${medicine.id}`] ?? 0;
+  const facilitySummaries = useMemo(() => {
+    const recordsIndex = indexDailyRecords(state.dailyRecords);
+    return state.facilities.map((facility) => {
+      const demand = computeFacilityDemand(
+        state,
+        facility.id,
+        medicine.id,
+        recordsIndex
+      );
+      const effectiveDemand = getEffectiveDemand(
+        demand,
+        state.useCorrectedDemand
+      );
+      const incoming = state.incomingTransfers.filter(
+        (t) => t.toFacilityId === facility.id && t.medicineId === medicine.id
+      );
+      const wReserved =
+        state.warehouseReserved[`${facility.id}:${medicine.id}`] ?? 0;
 
-    const stockout = simulateStockout({
-      batches: state.batches,
-      facilityId: facility.id,
-      medicineId: medicine.id,
-      currentDay: state.currentDay,
-      dailyDemand: effectiveDemand,
-      naiveDailyDemand: demand.naive,
-      incomingTransfers: incoming,
-      reservedQty: wReserved,
-      horizonDays: 60,
+      const stockout = simulateStockout({
+        batches: state.batches,
+        facilityId: facility.id,
+        medicineId: medicine.id,
+        currentDay: state.currentDay,
+        dailyDemand: effectiveDemand,
+        naiveDailyDemand: demand.naive,
+        incomingTransfers: incoming,
+        reservedQty: wReserved,
+        horizonDays: 60,
+      });
+
+      const rep = state.replenishments.find(
+        (r) => r.facilityId === facility.id && r.medicineId === medicine.id
+      );
+      const leadDays = rep?.leadDays ?? 7;
+      const safety = computeDonorSafety({
+        usableStock: stockout.usableStock,
+        demandStats: demand,
+        lateLeadDays: rep?.lateLeadDays ?? 14,
+      });
+      const shelfCheck = checkShelfCount(
+        state,
+        facility.id,
+        medicine.id,
+        recordsIndex
+      );
+      const tier = getUrgencyTier(
+        stockout.daysOfCover,
+        leadDays,
+        facility.isWarehouse
+      );
+      const credits = getFacilityCredits(state.credits, facility.id);
+
+      return {
+        facility,
+        effectiveDemand,
+        stockout,
+        safety,
+        shelfCheck,
+        tier,
+        credits,
+        wReserved,
+        incomingCount: incoming.reduce((acc, t) => acc + t.qty, 0),
+      };
     });
-
-    const rep = state.replenishments.find(
-      (r) => r.facilityId === facility.id && r.medicineId === medicine.id
-    );
-    const leadDays = rep?.leadDays ?? 7;
-    const safety = computeDonorSafety({
-      usableStock: stockout.usableStock,
-      demandStats: demand,
-      lateLeadDays: rep?.lateLeadDays ?? 14,
-    });
-    const shelfCheck = checkShelfCount(state, facility.id, medicine.id);
-    const tier = getUrgencyTier(
-      stockout.daysOfCover,
-      leadDays,
-      facility.isWarehouse
-    );
-    const credits = getFacilityCredits(state.credits, facility.id);
-
-    return {
-      facility,
-      effectiveDemand,
-      stockout,
-      safety,
-      shelfCheck,
-      tier,
-      credits,
-      wReserved,
-      incomingCount: incoming.reduce((acc, t) => acc + t.qty, 0),
-    };
-  });
+  }, [state, medicine.id]);
 
   const mapNodes: FacilityNodeSummary[] = facilitySummaries.map((s) => ({
     id: s.facility.id,

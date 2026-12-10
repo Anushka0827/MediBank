@@ -20,77 +20,133 @@ const VALID_REJECTION_REASONS = new Set<RejectionReason>([
 ]);
 const VALID_TRANSFER_KINDS = new Set(["loan", "recall", "procurement"]);
 
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
-function isFiniteNumber(val: unknown): val is number {
-  return typeof val === "number" && Number.isFinite(val);
-}
+const isFiniteNum = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v);
 
-function isFacilityId(val: unknown): val is FacilityId {
-  return typeof val === "string" && VALID_FACILITY_IDS.has(val as FacilityId);
-}
+const isFacilityId = (v: unknown): v is FacilityId =>
+  typeof v === "string" && VALID_FACILITY_IDS.has(v as FacilityId);
 
-function isNumberRecord(val: unknown): boolean {
-  if (!isPlainRecord(val)) return false;
-  return Object.values(val).every(
-    (v) => isFiniteNumber(v) && v >= 0
-  );
-}
+const isNonNegNumRecord = (v: unknown): boolean =>
+  isPlainRecord(v) && Object.values(v).every((n) => isFiniteNum(n) && n >= 0);
+
+const isValidFacility = (f: unknown): boolean =>
+  isPlainRecord(f) &&
+  isFacilityId(f.id) &&
+  typeof f.name === "string" &&
+  isFiniteNum(f.x) &&
+  isFiniteNum(f.y);
+
+const isValidMedicine = (m: unknown): boolean =>
+  isPlainRecord(m) &&
+  typeof m.id === "string" &&
+  typeof m.name === "string" &&
+  typeof m.unit === "string" &&
+  typeof m.coldChain === "boolean";
+
+const isValidBatch = (b: unknown): boolean =>
+  isPlainRecord(b) &&
+  typeof b.id === "string" &&
+  isFacilityId(b.facilityId) &&
+  typeof b.medicineId === "string" &&
+  isFiniteNum(b.qty) &&
+  b.qty >= 0 &&
+  isFiniteNum(b.expiryDay);
+
+const isValidDailyRecord = (r: unknown): boolean =>
+  isPlainRecord(r) &&
+  isFacilityId(r.facilityId) &&
+  typeof r.medicineId === "string" &&
+  isFiniteNum(r.day) &&
+  isFiniteNum(r.dispensed) &&
+  r.dispensed >= 0 &&
+  typeof r.stockedOut === "boolean";
+
+const isValidLane = (l: unknown): boolean =>
+  isPlainRecord(l) &&
+  isFacilityId(l.from) &&
+  isFacilityId(l.to) &&
+  isFiniteNum(l.transitDays) &&
+  l.transitDays >= 0 &&
+  typeof l.coldChainCapable === "boolean";
+
+const isValidReplenishment = (r: unknown): boolean =>
+  isPlainRecord(r) &&
+  isFacilityId(r.facilityId) &&
+  typeof r.medicineId === "string" &&
+  isFiniteNum(r.qty) &&
+  r.qty >= 0 &&
+  isFiniteNum(r.leadDays) &&
+  r.leadDays > 0 &&
+  isFiniteNum(r.lateLeadDays) &&
+  r.lateLeadDays > 0;
+
+const isValidLoan = (l: unknown): boolean =>
+  isPlainRecord(l) &&
+  typeof l.id === "string" &&
+  isFacilityId(l.donorId) &&
+  isFacilityId(l.receiverId) &&
+  typeof l.medicineId === "string" &&
+  isFiniteNum(l.qty) &&
+  l.qty >= 0 &&
+  isFiniteNum(l.createdDay) &&
+  typeof l.status === "string" &&
+  VALID_LOAN_STATUSES.has(l.status as LoanStatus) &&
+  isFacilityId(l.replacementSource);
+
+const isValidTransfer = (t: unknown): boolean =>
+  isPlainRecord(t) &&
+  typeof t.id === "string" &&
+  typeof t.loanId === "string" &&
+  isFacilityId(t.fromFacilityId) &&
+  isFacilityId(t.toFacilityId) &&
+  typeof t.medicineId === "string" &&
+  isFiniteNum(t.qty) &&
+  t.qty >= 0 &&
+  isFiniteNum(t.expiryDay) &&
+  isFiniteNum(t.arrivalDay) &&
+  typeof t.kind === "string" &&
+  VALID_TRANSFER_KINDS.has(t.kind);
+
+const isValidCredit = (c: unknown): boolean =>
+  isPlainRecord(c) &&
+  isFacilityId(c.facilityId) &&
+  isFiniteNum(c.points) &&
+  c.points >= 0;
+
+const isValidAudit = (a: unknown): boolean =>
+  isPlainRecord(a) &&
+  isFiniteNum(a.day) &&
+  typeof a.actor === "string" &&
+  typeof a.action === "string" &&
+  typeof a.details === "string";
 
 /**
  * Validates parsed localStorage JSON against the complete SimulationState schema
- * before hydrating React state. Prevents corrupt or tampered storage from
- * introducing NaN values or crashing decision logic.
+ * before hydrating React state.
  */
 export function isValidSimulationState(val: unknown): val is SimulationState {
   if (!isPlainRecord(val)) return false;
 
   if (
-    !isFiniteNumber(val.currentDay) ||
+    !isFiniteNum(val.currentDay) ||
     val.currentDay < 0 ||
-    val.currentDay > 10000
-  ) {
-    return false;
-  }
-
-  if (
-    !isFiniteNumber(val.demandMultiplierB) ||
+    val.currentDay > 10000 ||
+    !isFiniteNum(val.demandMultiplierB) ||
     val.demandMultiplierB < 1 ||
-    val.demandMultiplierB > 8
-  ) {
-    return false;
-  }
-
-  if (typeof val.useCorrectedDemand !== "boolean") return false;
-
-  const requiredArrays: Array<keyof SimulationState> = [
-    "facilities",
-    "medicines",
-    "batches",
-    "dailyRecords",
-    "lanes",
-    "replenishments",
-    "loans",
-    "incomingTransfers",
-    "credits",
-    "auditLog",
-  ];
-  for (const key of requiredArrays) {
-    if (!Array.isArray(val[key])) return false;
-  }
-
-  if (
-    !isNumberRecord(val.warehouseReserved) ||
-    !isNumberRecord(val.openOrders) ||
-    !isNumberRecord(val.verifiedCounts) ||
-    !isPlainRecord(val.rejectedProposals)
+    val.demandMultiplierB > 8 ||
+    typeof val.useCorrectedDemand !== "boolean"
   ) {
     return false;
   }
 
   if (
+    !isNonNegNumRecord(val.warehouseReserved) ||
+    !isNonNegNumRecord(val.openOrders) ||
+    !isNonNegNumRecord(val.verifiedCounts) ||
+    !isPlainRecord(val.rejectedProposals) ||
     !Object.values(val.rejectedProposals).every(
       (r) =>
         typeof r === "string" &&
@@ -100,168 +156,23 @@ export function isValidSimulationState(val: unknown): val is SimulationState {
     return false;
   }
 
-  const facilities = val.facilities as unknown[];
-  if (
-    facilities.length === 0 ||
-    !facilities.every(
-      (f) =>
-        isPlainRecord(f) &&
-        isFacilityId(f.id) &&
-        typeof f.name === "string" &&
-        isFiniteNumber(f.x) &&
-        isFiniteNumber(f.y)
-    )
-  ) {
-    return false;
-  }
+  const checks: Array<[unknown, (item: unknown) => boolean, boolean?]> = [
+    [val.facilities, isValidFacility, true],
+    [val.medicines, isValidMedicine, true],
+    [val.batches, isValidBatch],
+    [val.dailyRecords, isValidDailyRecord],
+    [val.lanes, isValidLane],
+    [val.replenishments, isValidReplenishment],
+    [val.loans, isValidLoan],
+    [val.incomingTransfers, isValidTransfer],
+    [val.credits, isValidCredit],
+    [val.auditLog, isValidAudit],
+  ];
 
-  const medicines = val.medicines as unknown[];
-  if (
-    medicines.length === 0 ||
-    !medicines.every(
-      (m) =>
-        isPlainRecord(m) &&
-        typeof m.id === "string" &&
-        typeof m.name === "string" &&
-        typeof m.unit === "string" &&
-        typeof m.coldChain === "boolean"
-    )
-  ) {
-    return false;
-  }
-
-  const batches = val.batches as unknown[];
-  if (
-    !batches.every(
-      (b) =>
-        isPlainRecord(b) &&
-        typeof b.id === "string" &&
-        isFacilityId(b.facilityId) &&
-        typeof b.medicineId === "string" &&
-        isFiniteNumber(b.qty) &&
-        b.qty >= 0 &&
-        isFiniteNumber(b.expiryDay)
-    )
-  ) {
-    return false;
-  }
-
-  const dailyRecords = val.dailyRecords as unknown[];
-  if (
-    !dailyRecords.every(
-      (r) =>
-        isPlainRecord(r) &&
-        isFacilityId(r.facilityId) &&
-        typeof r.medicineId === "string" &&
-        isFiniteNumber(r.day) &&
-        isFiniteNumber(r.dispensed) &&
-        r.dispensed >= 0 &&
-        typeof r.stockedOut === "boolean"
-    )
-  ) {
-    return false;
-  }
-
-  const lanes = val.lanes as unknown[];
-  if (
-    !lanes.every(
-      (l) =>
-        isPlainRecord(l) &&
-        isFacilityId(l.from) &&
-        isFacilityId(l.to) &&
-        isFiniteNumber(l.transitDays) &&
-        l.transitDays >= 0 &&
-        typeof l.coldChainCapable === "boolean"
-    )
-  ) {
-    return false;
-  }
-
-  const replenishments = val.replenishments as unknown[];
-  if (
-    !replenishments.every(
-      (r) =>
-        isPlainRecord(r) &&
-        isFacilityId(r.facilityId) &&
-        typeof r.medicineId === "string" &&
-        isFiniteNumber(r.qty) &&
-        r.qty >= 0 &&
-        isFiniteNumber(r.leadDays) &&
-        r.leadDays > 0 &&
-        isFiniteNumber(r.lateLeadDays) &&
-        r.lateLeadDays > 0
-    )
-  ) {
-    return false;
-  }
-
-  const loans = val.loans as unknown[];
-  if (
-    !loans.every(
-      (l) =>
-        isPlainRecord(l) &&
-        typeof l.id === "string" &&
-        isFacilityId(l.donorId) &&
-        isFacilityId(l.receiverId) &&
-        typeof l.medicineId === "string" &&
-        isFiniteNumber(l.qty) &&
-        l.qty >= 0 &&
-        isFiniteNumber(l.createdDay) &&
-        typeof l.status === "string" &&
-        VALID_LOAN_STATUSES.has(l.status as LoanStatus) &&
-        isFacilityId(l.replacementSource)
-    )
-  ) {
-    return false;
-  }
-
-  const incomingTransfers = val.incomingTransfers as unknown[];
-  if (
-    !incomingTransfers.every(
-      (t) =>
-        isPlainRecord(t) &&
-        typeof t.id === "string" &&
-        typeof t.loanId === "string" &&
-        isFacilityId(t.fromFacilityId) &&
-        isFacilityId(t.toFacilityId) &&
-        typeof t.medicineId === "string" &&
-        isFiniteNumber(t.qty) &&
-        t.qty >= 0 &&
-        isFiniteNumber(t.expiryDay) &&
-        isFiniteNumber(t.arrivalDay) &&
-        typeof t.kind === "string" &&
-        VALID_TRANSFER_KINDS.has(t.kind)
-    )
-  ) {
-    return false;
-  }
-
-  const credits = val.credits as unknown[];
-  if (
-    !credits.every(
-      (c) =>
-        isPlainRecord(c) &&
-        isFacilityId(c.facilityId) &&
-        isFiniteNumber(c.points) &&
-        c.points >= 0
-    )
-  ) {
-    return false;
-  }
-
-  const auditLog = val.auditLog as unknown[];
-  if (
-    !auditLog.every(
-      (a) =>
-        isPlainRecord(a) &&
-        isFiniteNumber(a.day) &&
-        typeof a.actor === "string" &&
-        typeof a.action === "string" &&
-        typeof a.details === "string"
-    )
-  ) {
-    return false;
-  }
-
-  return true;
+  return checks.every(
+    ([arr, pred, nonEmpty]) =>
+      Array.isArray(arr) &&
+      (!nonEmpty || arr.length > 0) &&
+      arr.every(pred)
+  );
 }

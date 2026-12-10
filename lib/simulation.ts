@@ -1,11 +1,17 @@
 import { deductBatchesFEFO } from "./batches";
 import { awardLoanCredits } from "./credits";
-import { computeFacilityDemand, getEffectiveDemand } from "./demand";
+import {
+  computeFacilityDemand,
+  getEffectiveDemand,
+  indexDailyRecords,
+} from "./demand";
 import { evaluateRecallTriggers } from "./guarantee";
 import { computeDonorSafety } from "./safety";
 import { getUsableStock } from "./stockout";
 import type {
+  AuditEvent,
   Batch,
+  DailyRecord,
   FacilityId,
   IncomingTransfer,
   Loan,
@@ -400,23 +406,23 @@ export function placeProcurementOrder(
   };
 }
 
-/**
- * Advances simulation by 1 day: consumes daily demand FEFO, delivers arriving transfers,
- * expires outdated batches, marks completed loans repaid, and evaluates recall triggers.
- */
-export function advanceDay(state: SimulationState): SimulationState {
-  const newDay = state.currentDay + 1;
-  let nextBatches = state.batches.map((b) => ({ ...b }));
-  const remainingIncoming: IncomingTransfer[] = [];
-  const nextRecords = [...state.dailyRecords];
-  const nextAudit = [...state.auditLog];
-  const nextOpenOrders = { ...state.openOrders };
+function consumeDayDemand(
+  state: SimulationState,
+  initialBatches: Batch[],
+  recordsIndex: Map<string, DailyRecord[]>
+): { nextBatches: Batch[]; newRecords: DailyRecord[] } {
+  let nextBatches = initialBatches;
+  const newRecords: DailyRecord[] = [];
 
   for (const facility of state.facilities) {
     for (const medicine of state.medicines) {
-      const stats = computeFacilityDemand(state, facility.id, medicine.id);
+      const stats = computeFacilityDemand(
+        state,
+        facility.id,
+        medicine.id,
+        recordsIndex
+      );
       const demandToday = getEffectiveDemand(stats, true);
-
       const totalAvail = getUsableStock(
         nextBatches,
         facility.id,
@@ -433,7 +439,7 @@ export function advanceDay(state: SimulationState): SimulationState {
       );
       nextBatches = deduction.updatedBatches;
 
-      nextRecords.push({
+      newRecords.push({
         facilityId: facility.id,
         medicineId: medicine.id,
         day: state.currentDay,
@@ -443,9 +449,27 @@ export function advanceDay(state: SimulationState): SimulationState {
     }
   }
 
-  for (const t of state.incomingTransfers) {
+  return { nextBatches, newRecords };
+}
+
+function deliverIncomingTransfers(
+  incomingTransfers: IncomingTransfer[],
+  openOrders: Record<string, number>,
+  newDay: number
+): {
+  arrivedBatches: Batch[];
+  remainingIncoming: IncomingTransfer[];
+  nextOpenOrders: Record<string, number>;
+  deliveryEvents: AuditEvent[];
+} {
+  const arrivedBatches: Batch[] = [];
+  const remainingIncoming: IncomingTransfer[] = [];
+  const nextOpenOrders = { ...openOrders };
+  const deliveryEvents: AuditEvent[] = [];
+
+  for (const t of incomingTransfers) {
     if (Math.ceil(t.arrivalDay) <= newDay) {
-      nextBatches.push({
+      arrivedBatches.push({
         id: `arrived-${t.id}`,
         facilityId: t.toFacilityId,
         medicineId: t.medicineId,
@@ -456,7 +480,7 @@ export function advanceDay(state: SimulationState): SimulationState {
         const key = `${t.toFacilityId}:${t.medicineId}`;
         nextOpenOrders[key] = Math.max(0, (nextOpenOrders[key] ?? 0) - t.qty);
       }
-      nextAudit.push({
+      deliveryEvents.push({
         day: newDay,
         actor: "Logistics",
         action:
@@ -468,9 +492,38 @@ export function advanceDay(state: SimulationState): SimulationState {
     }
   }
 
-  nextBatches = nextBatches.filter((b) => {
+  return { arrivedBatches, remainingIncoming, nextOpenOrders, deliveryEvents };
+}
+
+/**
+ * Advances simulation by 1 day: consumes daily demand FEFO, delivers arriving transfers,
+ * expires outdated batches, marks completed loans repaid, and evaluates recall triggers.
+ */
+export function advanceDay(state: SimulationState): SimulationState {
+  const newDay = state.currentDay + 1;
+  const recordsIndex = indexDailyRecords(state.dailyRecords);
+
+  const { nextBatches: afterConsumption, newRecords } = consumeDayDemand(
+    state,
+    state.batches.map((b) => ({ ...b })),
+    recordsIndex
+  );
+
+  const {
+    arrivedBatches,
+    remainingIncoming,
+    nextOpenOrders,
+    deliveryEvents,
+  } = deliverIncomingTransfers(
+    state.incomingTransfers,
+    state.openOrders,
+    newDay
+  );
+
+  const expiryEvents: AuditEvent[] = [];
+  const nextBatches = [...afterConsumption, ...arrivedBatches].filter((b) => {
     if (b.expiryDay <= newDay && b.qty > 1e-6) {
-      nextAudit.push({
+      expiryEvents.push({
         day: newDay,
         actor: "Inventory",
         action: "Batch expired",
@@ -481,25 +534,22 @@ export function advanceDay(state: SimulationState): SimulationState {
     return true;
   });
 
-  const nextLoans = state.loans.map((l) => {
-    if (
-      l.status === "approved" &&
-      l.approvedDay !== undefined &&
-      newDay - l.approvedDay >= 20
-    ) {
-      return { ...l, status: "repaid" as const };
-    }
-    return l;
-  });
+  const nextLoans = state.loans.map((l) =>
+    l.status === "approved" &&
+    l.approvedDay !== undefined &&
+    newDay - l.approvedDay >= 20
+      ? { ...l, status: "repaid" as const }
+      : l
+  );
 
   return evaluateRecallTriggers({
     ...state,
     currentDay: newDay,
     batches: nextBatches,
-    dailyRecords: nextRecords,
+    dailyRecords: [...state.dailyRecords, ...newRecords],
     incomingTransfers: remainingIncoming,
     openOrders: nextOpenOrders,
     loans: nextLoans,
-    auditLog: nextAudit,
+    auditLog: [...state.auditLog, ...deliveryEvents, ...expiryEvents],
   });
 }

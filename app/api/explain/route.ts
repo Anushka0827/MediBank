@@ -146,60 +146,58 @@ function validateProposalPayload(raw: unknown): TransferProposal | null {
   };
 }
 
+const VALID_MODEL_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
+
+function jsonNoStore(body: unknown, status = 200, extraHeaders?: Record<string, string>) {
+  return NextResponse.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store", ...extraHeaders },
+  });
+}
+
+function templateResponse(fallbackText: string) {
+  return jsonNoStore({ explanation: fallbackText, source: "template" });
+}
+
 export async function POST(req: Request) {
   if (isRateLimited(getClientKey(req))) {
-    return NextResponse.json(
+    return jsonNoStore(
       { error: "Too many requests. Please try again shortly." },
-      {
-        status: 429,
-        headers: { "Cache-Control": "no-store", "Retry-After": "60" },
-      }
+      429,
+      { "Retry-After": "60" }
     );
   }
 
   const contentLen = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLen) && contentLen > MAX_BODY_BYTES) {
-    return NextResponse.json(
-      { error: "Request payload too large." },
-      { status: 413, headers: { "Cache-Control": "no-store" } }
-    );
+    return jsonNoStore({ error: "Request payload too large." }, 413);
   }
 
   let rawText: string;
   try {
     rawText = await req.text();
   } catch {
-    return NextResponse.json(
-      { error: "Unable to read request body." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
-    );
+    return jsonNoStore({ error: "Unable to read request body." }, 400);
   }
 
   if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
-    return NextResponse.json(
-      { error: "Request payload too large." },
-      { status: 413, headers: { "Cache-Control": "no-store" } }
-    );
+    return jsonNoStore({ error: "Request payload too large." }, 413);
   }
 
   let rawBody: unknown;
   try {
     rawBody = JSON.parse(rawText);
   } catch {
-    return NextResponse.json(
-      { error: "Invalid request payload." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
-    );
+    return jsonNoStore({ error: "Invalid request payload." }, 400);
   }
 
   const proposal = validateProposalPayload(
     (rawBody as { proposal?: unknown } | null)?.proposal
   );
-
   if (!proposal) {
-    return NextResponse.json(
+    return jsonNoStore(
       { error: "Missing or invalid transfer proposal fields." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      400
     );
   }
 
@@ -209,14 +207,8 @@ export async function POST(req: Request) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim();
 
-  if (!apiKey || !model) {
-    return NextResponse.json(
-      {
-        explanation: fallbackText,
-        source: "template",
-      },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+  if (!apiKey || !model || !VALID_MODEL_PATTERN.test(model)) {
+    return templateResponse(fallbackText);
   }
 
   try {
@@ -249,15 +241,7 @@ export async function POST(req: Request) {
       }
     );
 
-    if (!response.ok) {
-      return NextResponse.json(
-        {
-          explanation: fallbackText,
-          source: "template",
-        },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    }
+    if (!response.ok) return templateResponse(fallbackText);
 
     const data = (await response.json()) as {
       candidates?: Array<{
@@ -271,30 +255,8 @@ export async function POST(req: Request) {
         .trim()
         .slice(0, 1200) ?? "";
 
-    if (!text) {
-      return NextResponse.json(
-        {
-          explanation: fallbackText,
-          source: "template",
-        },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        explanation: text,
-        source: "gemini",
-      },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    return text ? jsonNoStore({ explanation: text, source: "gemini" }) : templateResponse(fallbackText);
   } catch {
-    return NextResponse.json(
-      {
-        explanation: fallbackText,
-        source: "template",
-      },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    return templateResponse(fallbackText);
   }
 }

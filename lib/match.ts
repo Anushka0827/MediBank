@@ -1,11 +1,16 @@
 import { deductBatchesFEFO, previewTransferChunksFEFO } from "./batches";
 import { getFacilityCredits } from "./credits";
-import { computeFacilityDemand, getEffectiveDemand } from "./demand";
+import {
+  computeFacilityDemand,
+  getEffectiveDemand,
+  indexDailyRecords,
+} from "./demand";
 import { buildSafetyReceipt } from "./guarantee";
 import { computeDonorSafety } from "./safety";
 import { getUsableStock, simulateStockout } from "./stockout";
 import type {
   Batch,
+  DailyRecord,
   DemandStats,
   Facility,
   FacilityId,
@@ -55,13 +60,19 @@ type DonorEvaluation =
 function findSortedShortages(
   state: SimulationState,
   clinics: Facility[],
-  repByKey: Map<string, Replenishment>
+  repByKey: Map<string, Replenishment>,
+  recordsIndex: Map<string, DailyRecord[]>
 ): ShortageCandidate[] {
   const shortages: ShortageCandidate[] = [];
 
   for (const facility of clinics) {
     for (const medicine of state.medicines) {
-      const demandStats = computeFacilityDemand(state, facility.id, medicine.id);
+      const demandStats = computeFacilityDemand(
+        state,
+        facility.id,
+        medicine.id,
+        recordsIndex
+      );
       const effectiveDemand = getEffectiveDemand(
         demandStats,
         state.useCorrectedDemand
@@ -233,6 +244,7 @@ function evaluateDonorForShortage(params: {
   warehouseId: FacilityId;
   laneByPair: Map<string, Lane>;
   repByKey: Map<string, Replenishment>;
+  recordsIndex: Map<string, DailyRecord[]>;
   ignoreRejections?: boolean;
 }): DonorEvaluation {
   const {
@@ -244,6 +256,7 @@ function evaluateDonorForShortage(params: {
     warehouseId,
     laneByPair,
     repByKey,
+    recordsIndex,
     ignoreRejections,
   } = params;
 
@@ -283,7 +296,12 @@ function evaluateDonorForShortage(params: {
     );
   }
 
-  const baseDemand = computeFacilityDemand(state, donor.id, shortage.medicineId);
+  const baseDemand = computeFacilityDemand(
+    state,
+    donor.id,
+    shortage.medicineId,
+    recordsIndex
+  );
   const donorDemand: DemandStats =
     priorReject === "surge_expected"
       ? {
@@ -433,6 +451,7 @@ export function generateProposals(
     state.facilities.find((f) => f.isWarehouse) ??
     state.facilities.find((f) => f.id === "W")!;
 
+  const recordsIndex = indexDailyRecords(state.dailyRecords);
   const repByKey = new Map(
     state.replenishments.map(
       (r) => [`${r.facilityId}:${r.medicineId}`, r] as const
@@ -441,7 +460,7 @@ export function generateProposals(
   const laneByPair = new Map(
     state.lanes.map((l) => [`${l.from}:${l.to}`, l] as const)
   );
-  const shortages = findSortedShortages(state, clinics, repByKey);
+  const shortages = findSortedShortages(state, clinics, repByKey, recordsIndex);
 
   let virtualBatches = state.batches.map((b) => ({ ...b }));
   const proposals: TransferProposal[] = [];
@@ -467,6 +486,7 @@ export function generateProposals(
         warehouseId: warehouse.id,
         laneByPair,
         repByKey,
+        recordsIndex,
         ignoreRejections: options?.ignoreRejections,
       });
       if (result.eligible) {
@@ -506,10 +526,11 @@ export function generateProposals(
     const receiverCheck = checkShelfCount(
       state,
       shortage.receiverId,
-      shortage.medicineId
+      shortage.medicineId,
+      recordsIndex
     );
     const donorCheck = chosen
-      ? checkShelfCount(state, chosen.donorId, shortage.medicineId)
+      ? checkShelfCount(state, chosen.donorId, shortage.medicineId, recordsIndex)
       : null;
 
     const blockedReason = receiverCheck.needsVerification

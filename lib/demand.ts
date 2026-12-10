@@ -8,6 +8,30 @@ import type {
 export interface DemandOptions {
   windowDays?: number;
   demandMultiplier?: number;
+  recordsIndex?: Map<string, DailyRecord[]>;
+}
+
+/**
+ * Indexes daily records by `${facilityId}:${medicineId}` sorted chronologically once,
+ * avoiding repeated O(N) scans and sorts across multi-facility calculations.
+ */
+export function indexDailyRecords(
+  allRecords: DailyRecord[]
+): Map<string, DailyRecord[]> {
+  const index = new Map<string, DailyRecord[]>();
+  for (const r of allRecords) {
+    const key = `${r.facilityId}:${r.medicineId}`;
+    const bucket = index.get(key);
+    if (bucket) {
+      bucket.push(r);
+    } else {
+      index.set(key, [r]);
+    }
+  }
+  for (const bucket of index.values()) {
+    bucket.sort((a, b) => a.day - b.day);
+  }
+  return index;
 }
 
 function percentile90(values: number[]): number {
@@ -82,14 +106,17 @@ export function computeDemand(
   // so simulated high-dispensing days do not compound the multiplier.
   const referenceDay = multiplier !== 1 ? Math.min(currentDay, 0) : currentDay;
 
-  const facilityRecords = allRecords
-    .filter(
-      (r) =>
-        r.facilityId === facilityId &&
-        r.medicineId === medicineId &&
-        r.day < referenceDay
-    )
-    .sort((a, b) => a.day - b.day);
+  const bucket = options.recordsIndex?.get(`${facilityId}:${medicineId}`);
+  const facilityRecords = bucket
+    ? bucket.filter((r) => r.day < referenceDay)
+    : allRecords
+        .filter(
+          (r) =>
+            r.facilityId === facilityId &&
+            r.medicineId === medicineId &&
+            r.day < referenceDay
+        )
+        .sort((a, b) => a.day - b.day);
 
   let windowDays = baseWindow;
   let windowRecords = facilityRecords.filter(
@@ -147,14 +174,18 @@ export function computeFacilityDemand(
     "dailyRecords" | "currentDay" | "demandMultiplierB"
   >,
   facilityId: FacilityId,
-  medicineId: string
+  medicineId: string,
+  recordsIndex?: Map<string, DailyRecord[]>
 ): DemandStats {
   return computeDemand(
     state.dailyRecords,
     facilityId,
     medicineId,
     state.currentDay,
-    { demandMultiplier: getFacilityDemandMultiplier(state, facilityId) }
+    {
+      demandMultiplier: getFacilityDemandMultiplier(state, facilityId),
+      recordsIndex,
+    }
   );
 }
 
