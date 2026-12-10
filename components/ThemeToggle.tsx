@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 
 type Scheme = "light" | "dark";
+
+const THEME_CHANGE_EVENT = "medibank-theme-change";
 
 function getSystemScheme(): Scheme {
   if (typeof window === "undefined") return "light";
@@ -21,33 +23,33 @@ function readStoredScheme(): Scheme | null {
   }
 }
 
+function getRenderedSchemeSnapshot(): Scheme {
+  return readStoredScheme() ?? getSystemScheme();
+}
+
+function subscribeTheme(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === "color-scheme") callback();
+  };
+
+  mq.addEventListener("change", callback);
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(THEME_CHANGE_EVENT, callback);
+  return () => {
+    mq.removeEventListener("change", callback);
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(THEME_CHANGE_EVENT, callback);
+  };
+}
+
 export function ThemeToggle() {
-  const [renderedScheme, setRenderedScheme] = useState<Scheme>("light");
-
-  useEffect(() => {
-    const sync = () => {
-      const stored = readStoredScheme();
-      setRenderedScheme(stored ?? getSystemScheme());
-    };
-    sync();
-
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onSystemChange = () => {
-      if (!readStoredScheme()) {
-        setRenderedScheme(getSystemScheme());
-      }
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "color-scheme") sync();
-    };
-
-    mq.addEventListener("change", onSystemChange);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      mq.removeEventListener("change", onSystemChange);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  const renderedScheme = useSyncExternalStore<Scheme>(
+    subscribeTheme,
+    getRenderedSchemeSnapshot,
+    () => "light"
+  );
 
   const handleToggle = () => {
     const system = getSystemScheme();
@@ -66,7 +68,7 @@ export function ThemeToggle() {
       meta?.setAttribute("content", target);
     }
 
-    setRenderedScheme(target);
+    window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
   };
 
   return (

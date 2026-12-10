@@ -319,9 +319,23 @@ export function submitShelfCount(
         ]
       : [];
 
+  // Clear any "count_wrong" rejection where this facility was the donor for this medicine
+  const nextRejected = { ...state.rejectedProposals };
+  for (const [rejKey, rejReason] of Object.entries(nextRejected)) {
+    const [, donorId, medId] = rejKey.split(":");
+    if (
+      rejReason === "count_wrong" &&
+      donorId === facilityId &&
+      medId === medicineId
+    ) {
+      delete nextRejected[rejKey];
+    }
+  }
+
   return {
     ...state,
     batches: [...otherBatches, ...updatedFacilityBatches],
+    rejectedProposals: nextRejected,
     verifiedCounts: {
       ...state.verifiedCounts,
       [key]: state.currentDay,
@@ -371,7 +385,7 @@ export function placeProcurementOrder(
         qty,
         expiryDay: state.currentDay + 200,
         arrivalDay,
-        kind: "loan",
+        kind: "procurement",
       },
     ],
     auditLog: [

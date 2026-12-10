@@ -88,3 +88,4 @@ describe("Batches FEFO, safety, credits & procurement edge cases", () => {
     expect(coveredA.orderQty).toBe(0);
   });
 });
+

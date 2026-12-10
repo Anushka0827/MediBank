@@ -67,7 +67,7 @@ export interface IncomingTransfer {
   qty: number;
   expiryDay: number;
   arrivalDay: number;
-  kind: "loan" | "recall";
+  kind: "loan" | "recall" | "procurement";
 }
 
 export interface Loan {

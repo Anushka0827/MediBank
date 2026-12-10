@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { generateProposals } from "./match";
@@ -100,6 +101,8 @@ interface MediBankContextValue {
   procurements: ProcurementRecommendation[];
   demoStep: number;
   announcement: string;
+  actionError: string | null;
+  clearActionError: () => void;
   approveProposalAction: (proposal: TransferProposal) => void;
   rejectProposalAction: (
     proposal: TransferProposal,
@@ -135,11 +138,26 @@ export function MediBankProvider({
   children: React.ReactNode;
 }) {
   const [state, setState] = useState<SimulationState>(() => createSeedState());
+  const stateRef = useRef<SimulationState>(state);
   const [hydrated, setHydrated] = useState(false);
   const [selectedMedicineId, setSelectedMedicineId] =
     useState<string>(MAIN_MEDICINE_ID);
   const [demoStep, setDemoStep] = useState<number>(0);
   const [announcement, setAnnouncement] = useState<string>("");
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const commitState = useCallback(
+    (nextOrUpdater: SimulationState | ((prev: SimulationState) => SimulationState)) => {
+      const next =
+        typeof nextOrUpdater === "function"
+          ? nextOrUpdater(stateRef.current)
+          : nextOrUpdater;
+      stateRef.current = next;
+      setState(next);
+      return next;
+    },
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -150,7 +168,7 @@ export function MediBankProvider({
         if (raw) {
           const parsed: unknown = JSON.parse(raw);
           if (isValidSimulationState(parsed)) {
-            setState(parsed);
+            commitState(parsed);
           } else {
             window.localStorage.removeItem(STORAGE_KEY);
           }
@@ -164,7 +182,7 @@ export function MediBankProvider({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [commitState]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -178,119 +196,142 @@ export function MediBankProvider({
   const proposals = useMemo(() => generateProposals(state), [state]);
   const procurements = useMemo(() => computeAllProcurements(state), [state]);
 
-  const approveProposalAction = useCallback((proposal: TransferProposal) => {
-    setState((prev) => approveProposal(prev, proposal));
-    setAnnouncement(
-      `Approved ${proposal.qty} ${proposal.unit} from ${proposal.donorName} to ${proposal.receiverName} with give-back guarantee.`
-    );
-  }, []);
+  const clearActionError = useCallback(() => setActionError(null), []);
+
+  const approveProposalAction = useCallback(
+    (proposal: TransferProposal) => {
+      try {
+        commitState((prev) => approveProposal(prev, proposal));
+        setActionError(null);
+        setAnnouncement(
+          `Approved ${proposal.qty} ${proposal.unit} from ${proposal.donorName} to ${proposal.receiverName} with give-back guarantee.`
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not approve transfer.";
+        setActionError(msg);
+        setAnnouncement(msg);
+      }
+    },
+    [commitState]
+  );
 
   const rejectProposalAction = useCallback(
     (proposal: TransferProposal, reason: RejectionReason) => {
-      setState((prev) => rejectProposal(prev, proposal, reason));
+      commitState((prev) => rejectProposal(prev, proposal, reason));
+      setActionError(null);
       setAnnouncement(
         `Rejected proposal from ${proposal.donorName} (${reason.replace("_", " ")}). Recalculated options.`
       );
     },
-    []
+    [commitState]
   );
 
   const presentGuaranteeAction = useCallback(
     (receiverId: FacilityId, donorId: FacilityId, medicineId: string) => {
-      setState((prev) =>
+      commitState((prev) =>
         clearRejectionForGuarantee(prev, receiverId, donorId, medicineId)
       );
+      setActionError(null);
       setAnnouncement(
         `Presented give-back guarantee for ${donorId} to ${receiverId}.`
       );
     },
-    []
+    [commitState]
   );
 
-  const setMultiplierBAction = useCallback((multiplier: number) => {
-    setState((prev) => {
-      const next = setDemandMultiplierB(prev, multiplier);
-      const recallCount = next.loans.filter(
+  const setMultiplierBAction = useCallback(
+    (multiplier: number) => {
+      const prev = stateRef.current;
+      const next = commitState((cur) => setDemandMultiplierB(cur, multiplier));
+      const prevRecalls = prev.loans.filter(
         (l) => l.status === "recall_triggered"
       ).length;
+      const nextRecalls = next.loans.filter(
+        (l) => l.status === "recall_triggered"
+      ).length;
+      setActionError(null);
       setAnnouncement(
-        recallCount >
-          prev.loans.filter((l) => l.status === "recall_triggered").length
+        nextRecalls > prevRecalls
           ? `Demand at Hadapsar CHC set to ${multiplier}×. Give-back guarantee recall triggered.`
           : `Demand at Hadapsar CHC set to ${multiplier}×.`
       );
-      return next;
-    });
-  }, []);
+    },
+    [commitState]
+  );
 
-  const toggleCorrectionAction = useCallback((useCorrected: boolean) => {
-    setState((prev) => toggleDemandCorrection(prev, useCorrected));
-    setAnnouncement(
-      useCorrected
-        ? "Censored-demand correction enabled."
-        : "Switched to naive unadjusted demand view."
-    );
-  }, []);
+  const toggleCorrectionAction = useCallback(
+    (useCorrected: boolean) => {
+      commitState((prev) => toggleDemandCorrection(prev, useCorrected));
+      setActionError(null);
+      setAnnouncement(
+        useCorrected
+          ? "Censored-demand correction enabled."
+          : "Switched to naive unadjusted demand view."
+      );
+    },
+    [commitState]
+  );
 
   const advanceDayAction = useCallback(() => {
-    setState((prev) => {
-      const next = advanceDay(prev);
-      setAnnouncement(`Simulation advanced to Day ${next.currentDay}.`);
-      return next;
-    });
-  }, []);
+    const next = commitState((prev) => advanceDay(prev));
+    setActionError(null);
+    setAnnouncement(`Simulation advanced to Day ${next.currentDay}.`);
+  }, [commitState]);
 
   const resetDemoAction = useCallback(() => {
-    const fresh = createSeedState();
-    setState(fresh);
+    commitState(createSeedState());
     setSelectedMedicineId(MAIN_MEDICINE_ID);
     setDemoStep(0);
+    setActionError(null);
     setAnnouncement("Simulation reset to Day 0 seed state.");
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
       // Ignore
     }
-  }, []);
+  }, [commitState]);
 
   const submitShelfCountAction = useCallback(
     (facilityId: FacilityId, medicineId: string, qty: number) => {
-      setState((prev) => submitShelfCount(prev, facilityId, medicineId, qty));
-      setAnnouncement(
-        `Verified shelf count of ${qty} for ${facilityId}.`
-      );
+      commitState((prev) => submitShelfCount(prev, facilityId, medicineId, qty));
+      setActionError(null);
+      setAnnouncement(`Verified shelf count of ${qty} for ${facilityId}.`);
     },
-    []
+    [commitState]
   );
 
   const placeOrderAction = useCallback(
     (facilityId: FacilityId, medicineId: string, qty: number) => {
-      setState((prev) => placeProcurementOrder(prev, facilityId, medicineId, qty));
+      commitState((prev) =>
+        placeProcurementOrder(prev, facilityId, medicineId, qty)
+      );
+      setActionError(null);
       setAnnouncement(
         `Placed replenishment order of ${qty} units for ${facilityId}.`
       );
     },
-    []
+    [commitState]
   );
 
   const nextDemoStepAction = useCallback((): string => {
-    const next = demoStep >= 6 ? 1 : demoStep + 1;
+    const nextStep = demoStep >= 6 ? 1 : demoStep + 1;
     setSelectedMedicineId(MAIN_MEDICINE_ID);
+    setActionError(null);
 
-    if (next === 1) {
-      const fresh = toggleDemandCorrection(createSeedState(), false);
-      setState(fresh);
-    } else if (next === 2) {
-      setState((prev) => toggleDemandCorrection(prev, true));
-    } else if (next === 3) {
-      setState((prev) => {
+    if (nextStep === 1) {
+      commitState(toggleDemandCorrection(createSeedState(), false));
+    } else if (nextStep === 2) {
+      commitState((prev) => toggleDemandCorrection(prev, true));
+    } else if (nextStep === 3) {
+      commitState((prev) => {
         const base = prev.useCorrectedDemand
           ? prev
           : toggleDemandCorrection(prev, true);
         return clearRejectionForGuarantee(base, "A", "B", MAIN_MEDICINE_ID);
       });
-    } else if (next === 4) {
-      setState((prev) => {
+    } else if (nextStep === 4) {
+      commitState((prev) => {
         const clean = clearRejectionForGuarantee(
           prev,
           "A",
@@ -302,12 +343,12 @@ export function MediBankProvider({
         );
         return prop ? rejectProposal(clean, prop, "surge_expected") : clean;
       });
-    } else if (next === 5) {
-      setState((prev) =>
+    } else if (nextStep === 5) {
+      commitState((prev) =>
         clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID)
       );
-    } else if (next === 6) {
-      setState((prev) => {
+    } else if (nextStep === 6) {
+      commitState((prev) => {
         let cur = clearRejectionForGuarantee(prev, "A", "B", MAIN_MEDICINE_ID);
         const alreadyApproved = cur.loans.some(
           (l) =>
@@ -326,10 +367,10 @@ export function MediBankProvider({
       });
     }
 
-    setDemoStep(next);
-    setAnnouncement(DEMO_STEPS[next].title);
-    return DEMO_STEPS[next].targetPath;
-  }, [demoStep]);
+    setDemoStep(nextStep);
+    setAnnouncement(DEMO_STEPS[nextStep].title);
+    return DEMO_STEPS[nextStep].targetPath;
+  }, [commitState, demoStep]);
 
   const value = useMemo<MediBankContextValue>(
     () => ({
@@ -341,6 +382,8 @@ export function MediBankProvider({
       procurements,
       demoStep,
       announcement,
+      actionError,
+      clearActionError,
       approveProposalAction,
       rejectProposalAction,
       presentGuaranteeAction,
@@ -360,6 +403,8 @@ export function MediBankProvider({
       procurements,
       demoStep,
       announcement,
+      actionError,
+      clearActionError,
       approveProposalAction,
       rejectProposalAction,
       presentGuaranteeAction,

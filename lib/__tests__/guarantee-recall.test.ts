@@ -95,7 +95,7 @@ describe("Give-back guarantee recall source cascade & edge cases", () => {
     expect(readyProp.blockedReason).toBeUndefined();
     expect(() => approveProposal(unblocked, readyProp)).not.toThrow();
 
-    // count_wrong and already_committed rejections exclude donor; clearRejectionForGuarantee restores
+    // count_wrong rejection excludes donor until submitShelfCount clears it
     const paraProp = generateProposals(base).find(
       (p) => p.receiverId === "A" && p.medicineId === MAIN_MEDICINE_ID
     )!;
@@ -106,8 +106,21 @@ describe("Give-back guarantee recall source cascade & edge cases", () => {
       )?.donorId
     ).toBeNull();
 
-    const restored = clearRejectionForGuarantee(
+    const verifiedAfterCountWrong = submitShelfCount(
       rejCount,
+      "B",
+      MAIN_MEDICINE_ID,
+      100
+    );
+    expect(
+      generateProposals(verifiedAfterCountWrong).find(
+        (p) => p.receiverId === "A" && p.medicineId === MAIN_MEDICINE_ID
+      )?.donorId
+    ).toBe("B");
+
+    const rejCommitted = rejectProposal(base, paraProp, "already_committed");
+    const restored = clearRejectionForGuarantee(
+      rejCommitted,
       "A",
       "B",
       MAIN_MEDICINE_ID

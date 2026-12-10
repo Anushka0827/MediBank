@@ -102,11 +102,15 @@ export default function NetworkPage() {
     kind: "loan" | "recall" | "proposed";
   }> = [
     ...state.incomingTransfers
-      .filter((t) => t.medicineId === medicine.id)
+      .filter(
+        (t) =>
+          t.medicineId === medicine.id &&
+          (t.kind === "loan" || t.kind === "recall")
+      )
       .map((t) => ({
         from: t.fromFacilityId,
         to: t.toFacilityId,
-        kind: t.kind,
+        kind: t.kind as "loan" | "recall",
       })),
     ...proposals
       .filter((p) => p.medicineId === medicine.id && p.donorId)

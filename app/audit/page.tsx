@@ -93,7 +93,16 @@ export default function AuditPage() {
                     colSpan={4}
                     className="py-6 text-center text-xs text-[var(--text-secondary)]"
                   >
-                    No matching audit events.
+                    <p>No matching audit events.</p>
+                    {query && (
+                      <button
+                        type="button"
+                        onClick={() => setQuery("")}
+                        className="mt-2 inline-flex min-h-11 items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-solid)] px-4 text-xs font-semibold text-[var(--text-primary)]"
+                      >
+                        Clear filter
+                      </button>
+                    )}
                   </td>
                 </tr>
               )}

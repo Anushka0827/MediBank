@@ -75,8 +75,15 @@ function useDialogLightDismiss(
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { state, proposals, demoStep, announcement, nextDemoStepAction } =
-    useMediBank();
+  const {
+    state,
+    proposals,
+    demoStep,
+    announcement,
+    actionError,
+    clearActionError,
+    nextDemoStepAction,
+  } = useMediBank();
 
   const controlsDialogRef = useRef<HTMLDialogElement>(null);
   const moreDialogRef = useRef<HTMLDialogElement>(null);
@@ -229,6 +236,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         tabIndex={-1}
         className="mx-auto w-full max-w-6xl flex-1 px-3 py-5 sm:px-4 sm:py-7"
       >
+        {actionError && (
+          <div
+            role="alert"
+            className="banner-amber mb-4 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs"
+          >
+            <span className="font-medium text-[var(--text-primary)]">
+              {actionError}
+            </span>
+            <button
+              type="button"
+              onClick={clearActionError}
+              aria-label="Dismiss error"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--surface-solid)]"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         {children}
       </main>
 
